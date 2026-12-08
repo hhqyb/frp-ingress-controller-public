@@ -138,7 +138,7 @@ spec:
 
 ## 4. 生效边界与配置要点
 
-- **命名空间**：安装时用 `watchNamespaces` 声明允许发布的命名空间，它们必须已存在。仅创建新 Ingress 不会自动扩大监视范围；新增命名空间要在 values 里追加后重新 `helm upgrade`。
+- **命名空间**：默认使用 `watchNamespaces` 白名单，追加后需重新 `helm upgrade`。支持此功能的新版 Chart 和镜像可以显式设置 `watchAllNamespaces: true` 与 `watchNamespaces: []`，从此自动监听新增命名空间。共享集群请限制谁可以通过这个 IngressClass 发布域名。
 - **Ingress**：必须显式设置 `spec.ingressClassName: frp` 并填写域名。后端 Service 与 Ingress 在同一命名空间，且有可路由的 ClusterIP 和 HTTP 端口。普通 `ClusterIP` Service 即可。
 - **路径匹配**：支持 `Exact`、`Prefix`，`ImplementationSpecific` 按 `Prefix` 处理。相同 Host、路径、类型重复声明时该匹配被禁用。
 - **不支持**：`spec.tls`、`spec.defaultBackend`（写入会使该 Ingress 匹配到的规则不可用）、`ExternalName`、无 ClusterIP 的 Headless Service、正则路径、路径重写、HTTPS 上游。Ingress 的 `ADDRESS` 列为空是正常的。

@@ -319,7 +319,7 @@ metadata:
   name: my-app
   namespace: frp-demo
 spec:
-  ingressClassName: frp            # 必须是这个，写错就没有反应
+  ingressClassName: frp            # 必须与 Helm 的 ingressClass.name 一致；手装指南若用 frp-public，这里也填 frp-public
   rules:
     - host: my-app.k8s.example.com
       http:
@@ -378,7 +378,7 @@ spec:
 
 ### 5.5 业务侧要注意的四件事
 
-1. 命名空间必须在 `watchNamespaces` 里，否则 Ingress 会被忽略。新增命名空间后按 6.2 修改 values。
+1. 白名单模式下，命名空间必须在 `watchNamespaces` 里；显式开启全命名空间模式后，新命名空间自动纳入监听。模式切换见 6.2。
 2. 后端必须是 HTTP 的 ClusterIP Service。不支持 `ExternalName`、无 ClusterIP 的 Headless Service、HTTPS 上游。
 3. 不要写 `spec.tls` 和 `spec.defaultBackend`。本版本不支持，写了会让该 Ingress 的规则整体不可用。证书统一由控制器管理。
 4. 监控请访问公网域名，不要只看 Pod 的 `Ready`，它不代表隧道是通的。
@@ -410,7 +410,9 @@ helm upgrade frp-ingress ./deploy/chart \
 
 | 要做的事 | 改哪里 |
 |---|---|
-| 允许新的命名空间发布 | `watchNamespaces` 追加，保留已有的 |
+| 允许新的命名空间发布 | `watchNamespaces` 追加，保留已有的；也可以启用下方全命名空间模式 |
+
+若使用支持该功能的新 Chart **和**控制器镜像，可显式配置 `watchAllNamespaces: true` 和 `watchNamespaces: []`，再升级一次。以后新增的命名空间会自动纳入监听，无需再次升级。仅处理匹配 `ingressClass.name` 和域名后缀的 Ingress。仅对可信用户开放该类的发布权限；共享集群建议使用命名空间白名单，或用准入策略约束可声明的域名。
 | 升级控制器镜像 | `image.digest` 换成新摘要 |
 | 更换证书来源 | `certificate` 一节 |
 

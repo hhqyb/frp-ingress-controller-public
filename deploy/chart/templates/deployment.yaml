@@ -53,6 +53,8 @@ spec:
               value: {{ .Values.ingressClass.name | quote }}
             - name: DOMAIN_SUFFIX
               value: {{ .Values.domainSuffix | quote }}
+            - name: WATCH_ALL_NAMESPACES
+              value: {{ .Values.watchAllNamespaces | quote }}
             - name: WATCH_NAMESPACES
               value: {{ join "," .Values.watchNamespaces | quote }}
           ports:

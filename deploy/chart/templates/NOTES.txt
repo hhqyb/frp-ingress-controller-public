@@ -23,4 +23,8 @@ Check the tunnel:
   Expect "login to server success" and "[{{ .Values.frp.proxyName }}] start proxy success".
 
 Publish a service with an Ingress that sets ingressClassName: {{ .Values.ingressClass.name }}
+{{- if .Values.watchAllNamespaces }}
+in any namespace. Only allow trusted users to publish hosts with this IngressClass.
+{{- else }}
 in one of: {{ join ", " .Values.watchNamespaces }}.
+{{- end }}

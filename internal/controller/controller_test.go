@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -23,6 +24,11 @@ import (
 )
 
 func TestControllerReconcilesCreateUpdateAndDelete(t *testing.T) {
+	t.Run("allowlist", func(t *testing.T) { testControllerReconcile(t, []string{"demo", "second"}, 5, 404) })
+	t.Run("all", func(t *testing.T) { testControllerReconcile(t, []string{metav1.NamespaceAll}, 3, 503) })
+}
+
+func testControllerReconcile(t *testing.T, namespaces []string, watchCount, outsideStatus int) {
 	schema := runtime.NewScheme()
 	if err := corev1.AddToScheme(schema); err != nil {
 		t.Fatal(err)
@@ -39,7 +45,7 @@ func TestControllerReconcilesCreateUpdateAndDelete(t *testing.T) {
 	fake.AddReactor("*", "*", clienttesting.ObjectReaction(tracker))
 	watching := make(chan struct{})
 	var watches sync.WaitGroup
-	watches.Add(5)
+	watches.Add(watchCount)
 	go func() { watches.Wait(); close(watching) }()
 	var watchOnce sync.Map
 	fake.AddWatchReactor("*", func(a clienttesting.Action) (bool, watch.Interface, error) {
@@ -52,7 +58,7 @@ func TestControllerReconcilesCreateUpdateAndDelete(t *testing.T) {
 	core, networking := &corefake.FakeCoreV1{Fake: fake}, &netfake.FakeNetworkingV1{Fake: fake}
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	proxy := routing.NewProxy(logger)
-	c, err := New(core, networking, []string{"demo", "second"}, "frp", "k8s.example.com", proxy, logger)
+	c, err := New(core, networking, namespaces, "frp", "k8s.example.com", proxy, logger)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -70,7 +76,7 @@ func TestControllerReconcilesCreateUpdateAndDelete(t *testing.T) {
 	select {
 	case <-watching:
 	case <-time.After(5 * time.Second):
-		t.Fatal("controller did not establish its five watches")
+		t.Fatalf("controller did not establish its %d watches", watchCount)
 	}
 	wait := func(description string, test func() bool) {
 		t.Helper()
@@ -112,9 +118,7 @@ func TestControllerReconcilesCreateUpdateAndDelete(t *testing.T) {
 		t.Fatal(err)
 	}
 	wait("create /v1", func() bool { return status(host, "/v1") == 503 })
-	if got := status("hidden.k8s.example.com", "/v1"); got != 404 {
-		t.Errorf("unwatched namespace got status %d", got)
-	}
+	wait("route visibility in a new namespace", func() bool { return status("hidden.k8s.example.com", "/v1") == outsideStatus })
 	ing.Spec.Rules[0].HTTP.Paths[0].Path = "/v2"
 	if _, err := networking.Ingresses("demo").Update(ctx, ing, metav1.UpdateOptions{}); err != nil {
 		t.Fatal(err)
@@ -147,7 +151,7 @@ func TestControllerReconcilesCreateUpdateAndDelete(t *testing.T) {
 					t.Errorf("unscoped class watch: %+v", a)
 				}
 			}
-		} else if action.GetNamespace() != "demo" && action.GetNamespace() != "second" {
+		} else if !slices.Contains(namespaces, action.GetNamespace()) {
 			t.Errorf("unexpected namespace in action %+v", action)
 		}
 	}

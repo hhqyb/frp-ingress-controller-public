@@ -16,6 +16,7 @@ import (
 
 	"frp-ingress-controller/internal/controller"
 	"frp-ingress-controller/internal/routing"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/validation"
 	coreclient "k8s.io/client-go/kubernetes/typed/core/v1"
 	netclient "k8s.io/client-go/kubernetes/typed/networking/v1"
@@ -37,7 +38,7 @@ type settings struct {
 	namespaces              []string
 }
 
-func parseSettings(class, suffix, namespaceList string) (settings, error) {
+func parseSettings(class, suffix, namespaceList, watchAll string) (settings, error) {
 	if class == "" {
 		class = "frp"
 	}
@@ -46,6 +47,16 @@ func parseSettings(class, suffix, namespaceList string) (settings, error) {
 	}
 	if !routing.ValidDomainSuffix(suffix) {
 		return settings{}, fmt.Errorf("DOMAIN_SUFFIX must be a lowercase DNS suffix such as k8s.example.com (no wildcard)")
+	}
+	switch watchAll {
+	case "true":
+		if namespaceList != "" {
+			return settings{}, fmt.Errorf("WATCH_NAMESPACES must be empty when WATCH_ALL_NAMESPACES=true")
+		}
+		return settings{className: class, domainSuffix: suffix, namespaces: []string{metav1.NamespaceAll}}, nil
+	case "", "false":
+	default:
+		return settings{}, fmt.Errorf("WATCH_ALL_NAMESPACES must be true or false")
 	}
 	var namespaces []string
 	for ns := range strings.SplitSeq(namespaceList, ",") {
@@ -60,7 +71,7 @@ func parseSettings(class, suffix, namespaceList string) (settings, error) {
 }
 
 func run(parent context.Context, logger *slog.Logger) error {
-	cfg, err := parseSettings(os.Getenv("INGRESS_CLASS"), os.Getenv("DOMAIN_SUFFIX"), os.Getenv("WATCH_NAMESPACES"))
+	cfg, err := parseSettings(os.Getenv("INGRESS_CLASS"), os.Getenv("DOMAIN_SUFFIX"), os.Getenv("WATCH_NAMESPACES"), os.Getenv("WATCH_ALL_NAMESPACES"))
 	if err != nil {
 		return err
 	}

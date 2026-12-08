@@ -24,6 +24,8 @@ domainSuffix: ""
 # Required. Namespaces that already exist before installing the chart. Ingress
 # authors in these namespaces are trusted to publish under domainSuffix.
 watchNamespaces: []
+# Opt in to cluster-wide read-only watches. Keep watchNamespaces empty in this mode.
+watchAllNamespaces: false
 
 frp:
   # https: frpc registers one HTTPS proxy on frps and terminates TLS inside

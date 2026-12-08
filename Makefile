@@ -1,4 +1,4 @@
-VERSION ?= 0.2.0
+VERSION ?= 0.3.0
 IMAGE ?= frp-ingress-controller:$(VERSION)
 PLATFORMS ?= linux/amd64,linux/arm64
 GOPROXY ?= https://proxy.golang.org,direct
@@ -20,6 +20,7 @@ lint:
 	helm lint ./deploy/chart $(LINT_VALUES)
 	helm lint ./deploy/chart $(LINT_VALUES) --set certificate.certManager.enabled=true \
 		--set-string certificate.certManager.issuerRef.name=letsencrypt
+	helm lint ./deploy/chart --set-string image.repository=example.com/frp-ingress-controller --set-string domainSuffix=k8s.example.com --set-string frp.serverAddr=frps.example.com --set watchAllNamespaces=true
 	helm lint ./deploy/chart $(LINT_VALUES) --set frp.mode=stcp
 	helm lint ./deploy/chart -f ./deploy/edge/stcp/helm-values.yaml \
 		--set-string image.repository=example.com/frp-ingress-controller

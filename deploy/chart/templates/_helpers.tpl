@@ -24,7 +24,13 @@ example.com/frp-ingress-controller
 {{- if not (regexMatch `^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$` .Values.ingressClass.name) -}}
 {{- fail "ingressClass.name must be a lowercase DNS subdomain" -}}
 {{- end -}}
-{{- if not .Values.watchNamespaces -}}
+{{- if not (kindIs "bool" .Values.watchAllNamespaces) -}}
+{{- fail "watchAllNamespaces must be a boolean" -}}
+{{- end -}}
+{{- if and .Values.watchAllNamespaces .Values.watchNamespaces -}}
+{{- fail "watchNamespaces must be empty in all-namespaces mode" -}}
+{{- end -}}
+{{- if and (not .Values.watchAllNamespaces) (not .Values.watchNamespaces) -}}
 {{- fail "configure watchNamespaces with at least one existing namespace" -}}
 {{- end -}}
 {{- if ne (len .Values.watchNamespaces) (len (uniq .Values.watchNamespaces)) -}}
