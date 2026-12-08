@@ -1,0 +1,12 @@
+{{- if eq .Values.frp.mode "https" }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "frp-ingress.fullname" . }}-runner
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "frp-ingress.labels" . | nindent 4 }}
+data:
+  run-frpc.sh: |
+    {{- include "frp-ingress.frpcRunner" . | nindent 4 }}
+{{- end }}

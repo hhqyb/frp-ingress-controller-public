@@ -1,0 +1,171 @@
+{{- include "frp-ingress.deploymentConfigChecks" . -}}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "frp-ingress.fullname" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "frp-ingress.labels" . | nindent 4 }}
+spec:
+  replicas: 1
+  strategy:
+    # One active FRP client for this proxy name; a rolling overlap would race.
+    type: Recreate
+  selector:
+    matchLabels:
+      {{- include "frp-ingress.labels" . | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "frp-ingress.labels" . | nindent 8 }}
+      annotations:
+        checksum/frpc: {{ include "frp-ingress.clientConfig" . | sha256sum }}
+        {{- if eq .Values.frp.mode "https" }}
+        checksum/frpc-runner: {{ include "frp-ingress.frpcRunner" . | sha256sum }}
+        {{- end }}
+    spec:
+      serviceAccountName: {{ include "frp-ingress.fullname" . }}
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      terminationGracePeriodSeconds: 20
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: controller
+          {{- if .Values.offlineController.existingClaim }}
+          image: {{ .Values.frp.image | quote }}
+          command: ["/frp-bin/frp-ingress-controller"]
+          {{- else }}
+          image: {{ include "frp-ingress.controllerImage" . | quote }}
+          {{- end }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          env:
+            - name: INGRESS_CLASS
+              value: {{ .Values.ingressClass.name | quote }}
+            - name: DOMAIN_SUFFIX
+              value: {{ .Values.domainSuffix | quote }}
+            - name: WATCH_NAMESPACES
+              value: {{ join "," .Values.watchNamespaces | quote }}
+          ports:
+            - name: health
+              containerPort: 8081
+          readinessProbe:
+            httpGet: {path: /readyz, port: health}
+            periodSeconds: 5
+          livenessProbe:
+            httpGet: {path: /livez, port: health}
+            periodSeconds: 10
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          resources: {{- toYaml .Values.resources.controller | nindent 12 }}
+          volumeMounts:
+            - name: kube-api
+              mountPath: /var/run/secrets/kubernetes.io/serviceaccount
+              readOnly: true
+            {{- if .Values.offlineController.existingClaim }}
+            - name: offline-binary
+              mountPath: /frp-bin
+              readOnly: true
+            {{- end }}
+        - name: frpc
+          image: {{ .Values.frp.image | quote }}
+          {{- if eq .Values.frp.mode "https" }}
+          command: ["/bin/sh", "/etc/frp/runner/run-frpc.sh"]
+          {{- else }}
+          command: ["/bin/sh", "-ec"]
+          args:
+            - |
+              case "${FRP_STCP_KEY:-}" in
+                  ''|*[!0123456789abcdefABCDEF]*) echo 'Invalid STCP key' >&2; exit 1 ;;
+              esac
+              if [ "${#FRP_STCP_KEY}" -ne 64 ] || ! grep -q '[^[:space:]]' /etc/frp/auth/token; then
+                  echo 'FRP requires a 64-hex STCP key and a nonempty token' >&2
+                  exit 1
+              fi
+              exec /usr/bin/frpc -c /etc/frp/config/frpc.toml
+          env:
+            - name: FRP_STCP_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ required "frp.existingSecret is required" .Values.frp.existingSecret | quote }}
+                  key: stcp-key
+          {{- end }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          resources: {{- toYaml .Values.resources.frpc | nindent 12 }}
+          volumeMounts:
+            - name: frpc-config
+              mountPath: /etc/frp/config
+              readOnly: true
+            - name: frp-token
+              mountPath: /etc/frp/auth
+              readOnly: true
+            {{- if eq .Values.frp.mode "https" }}
+            - name: frpc-runner
+              mountPath: /etc/frp/runner
+              readOnly: true
+            - name: web-certificate
+              mountPath: /etc/frp/tls
+              readOnly: true
+            {{- end }}
+            {{- if .Values.frp.tls.caSecretName }}
+            - name: frp-ca
+              mountPath: /etc/frp/ca
+              readOnly: true
+            {{- end }}
+      volumes:
+        {{- if .Values.offlineController.existingClaim }}
+        - name: offline-binary
+          persistentVolumeClaim:
+            claimName: {{ .Values.offlineController.existingClaim | quote }}
+            readOnly: true
+        {{- end }}
+        - name: kube-api
+          projected:
+            defaultMode: 0440
+            sources:
+              - serviceAccountToken:
+                  path: token
+                  expirationSeconds: 3600
+              - configMap:
+                  name: kube-root-ca.crt
+                  items: [{key: ca.crt, path: ca.crt}]
+        - name: frpc-config
+          configMap:
+            name: {{ include "frp-ingress.fullname" . }}-client
+        - name: frp-token
+          secret:
+            secretName: {{ .Values.frp.existingSecret | quote }}
+            defaultMode: 0440
+            items: [{key: token, path: token}]
+        {{- if eq .Values.frp.mode "https" }}
+        - name: frpc-runner
+          configMap:
+            name: {{ include "frp-ingress.fullname" . }}-runner
+        - name: web-certificate
+          secret:
+            secretName: {{ .Values.certificate.secretName | quote }}
+            defaultMode: 0440
+        {{- end }}
+        {{- if .Values.frp.tls.caSecretName }}
+        - name: frp-ca
+          secret:
+            secretName: {{ .Values.frp.tls.caSecretName | quote }}
+            defaultMode: 0440
+            items: [{key: ca.crt, path: ca.crt}]
+        {{- end }}

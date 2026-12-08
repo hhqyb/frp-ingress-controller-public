@@ -1,0 +1,88 @@
+# Controller image. Set repository to the registry and repository you build and
+# push the controller to, for example ghcr.io/<owner>/frp-ingress-controller.
+image:
+  repository: ""
+  tag: "0.2.0"
+  # Optional: a full sha256 digest. When specified, overrides tag.
+  digest: ""
+  pullPolicy: IfNotPresent
+imagePullSecrets: []
+
+# Optional offline mode: run the pre-verified controller executable from this
+# existing PVC in the release namespace. The image is a pinned FRP carrier.
+# The PVC must contain an executable named frp-ingress-controller at its root.
+offlineController:
+  existingClaim: ""
+
+ingressClass:
+  name: frp
+  create: true
+
+# Required. Every published host ends with this suffix: with k8s.example.com,
+# Ingress hosts look like blog.k8s.example.com. Lowercase, no wildcard.
+domainSuffix: ""
+# Required. Namespaces that already exist before installing the chart. Ingress
+# authors in these namespaces are trusted to publish under domainSuffix.
+watchNamespaces: []
+
+frp:
+  # https: frpc registers one HTTPS proxy on frps and terminates TLS inside
+  #        the pod with the certificate below. Needs an frps with
+  #        vhostHTTPSPort; nothing else has to run on the VPS.
+  # stcp:  frpc exposes a private tunnel only. A visitor and a TLS terminator
+  #        must run next to frps; see deploy/edge/stcp. The only mode that
+  #        preserves the real client IP address for backends.
+  mode: https
+  image: ghcr.io/fatedier/frpc:v0.72.0@sha256:c447f0c3572a02bd3da5677f249db3b62cb02d7367d1d5bb420678ce092d65c8
+  # Public address of frps as seen from the cluster.
+  serverAddr: ""
+  serverPort: 7000
+  # Optional FRP user, for frps setups that use user prefixes or allowUsers.
+  user: ""
+  proxyName: ingress
+  # Secret in the release namespace.
+  # https mode reads key token (the frps token).
+  # stcp mode reads keys token and stcp-key (64 hex characters, no newline; the
+  # VPS visitor must use the same key and user).
+  existingSecret: frp-ingress-auth
+  tls:
+    # Verify the frps control certificate against system CAs or caSecretName.
+    # Keep enabled whenever frps serves a certificate from a trusted CA.
+    verify: true
+    # Defaults to serverAddr. Set to the name on the frps certificate if different.
+    serverName: ""
+    # Optional Secret in the release namespace with key ca.crt (PEM).
+    caSecretName: ""
+
+# Public certificate for https mode. It is used inside the cluster only and is
+# never copied to the VPS. It must cover the published hosts, normally
+# *.<domainSuffix>; a wildcard certificate only covers one level of subdomain.
+certificate:
+  # kubernetes.io/tls Secret in the release namespace with tls.crt (full chain)
+  # and tls.key. Either create it yourself or let certManager issue it.
+  secretName: frp-ingress-web-tls
+  certManager:
+    # Create a cert-manager Certificate that issues into secretName. cert-manager
+    # and the referenced issuer must already be installed.
+    enabled: false
+    issuerRef:
+      group: cert-manager.io
+      kind: ClusterIssuer
+      name: ""
+    # Defaults to ["*.<domainSuffix>"].
+    dnsNames: []
+    # Certificate lifetime; the default mirrors Let's Encrypt.
+    duration: 2160h
+    renewBefore: ""
+    privateKey:
+      algorithm: RSA
+      size: 2048
+      rotationPolicy: Always
+
+resources:
+  controller:
+    requests: {cpu: 50m, memory: 64Mi}
+    limits: {memory: 256Mi}
+  frpc:
+    requests: {cpu: 25m, memory: 32Mi}
+    limits: {memory: 128Mi}

@@ -1,0 +1,32 @@
+[Unit]
+Description=Loopback HTTPS terminator for Kubernetes FRP Ingress
+Wants=network-online.target frp-ingress-visitor.service
+After=network-online.target frp-ingress-visitor.service
+
+[Service]
+Type=simple
+DynamicUser=yes
+StateDirectory=frp-ingress-https
+Environment=XDG_DATA_HOME=/var/lib/frp-ingress-https/data
+Environment=XDG_CONFIG_HOME=/var/lib/frp-ingress-https/config
+LoadCredential=fullchain.pem:/etc/frp-ingress/credentials/fullchain.pem
+LoadCredential=privkey.pem:/etc/frp-ingress/credentials/privkey.pem
+ExecStartPre=/opt/frp-ingress/caddy validate --adapter caddyfile --config /etc/frp-ingress/Caddyfile
+ExecStart=/opt/frp-ingress/caddy run --adapter caddyfile --config /etc/frp-ingress/Caddyfile
+Restart=on-failure
+RestartSec=5s
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+CapabilityBoundingSet=
+
+[Install]
+WantedBy=multi-user.target

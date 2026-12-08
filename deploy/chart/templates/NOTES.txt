@@ -1,0 +1,26 @@
+The chart renders but is not ready to serve until the steps in docs/DEPLOYMENT.md are complete.
+{{- if eq .Values.frp.mode "https" }}
+
+TLS mode: https
+  frpc terminates TLS inside the pod with the Secret
+  {{ .Release.Namespace }}/{{ .Values.certificate.secretName }}.
+{{- if .Values.certificate.certManager.enabled }}
+  cert-manager issues it through {{ .Values.certificate.certManager.issuerRef.kind }}/{{ .Values.certificate.certManager.issuerRef.name }}.
+{{- else }}
+  Create that Secret yourself; it must cover *.{{ .Values.domainSuffix }}.
+{{- end }}
+  Wait for it:
+    kubectl -n {{ .Release.Namespace }} wait certificate {{ include "frp-ingress.fullname" . }}-web-tls \
+      --for=condition=Ready --timeout=5m
+{{- else }}
+
+TLS mode: stcp
+  A visitor and a TLS terminator must run next to frps; see deploy/edge/stcp.
+{{- end }}
+
+Check the tunnel:
+  kubectl -n {{ .Release.Namespace }} logs deploy/{{ include "frp-ingress.fullname" . }} -c frpc --tail=20
+  Expect "login to server success" and "[{{ .Values.frp.proxyName }}] start proxy success".
+
+Publish a service with an Ingress that sets ingressClassName: {{ .Values.ingressClass.name }}
+in one of: {{ join ", " .Values.watchNamespaces }}.

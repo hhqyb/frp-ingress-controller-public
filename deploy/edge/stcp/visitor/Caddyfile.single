@@ -1,0 +1,12 @@
+# For one host: point demo.k8s.example.com at the VPS and let Caddy manage HTTPS.
+# Add this block to your existing Caddyfile; do not replace unrelated sites.
+# Use Caddyfile.wildcard instead for new hosts without per-host Caddy changes.
+demo.k8s.example.com {
+	reverse_proxy 127.0.0.1:18080 {
+		header_up -Forwarded
+		header_up -X-Real-IP
+		# Supply a single address, not an incoming forwarding chain.
+		header_up X-Forwarded-For {http.request.remote.host}
+		header_up X-Forwarded-Proto {http.request.scheme}
+	}
+}

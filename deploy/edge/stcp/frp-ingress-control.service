@@ -1,0 +1,29 @@
+[Unit]
+Description=Private TLS control plane for Kubernetes FRP Ingress
+Wants=network-online.target tailscaled.service
+After=network-online.target tailscaled.service
+
+[Service]
+Type=simple
+DynamicUser=yes
+LoadCredential=token:/etc/frp-ingress/credentials/private-token
+LoadCredential=tls-key:/etc/frp-ingress/credentials/control.key
+ExecStartPre=/opt/frp_0.72.0_linux_amd64/frps verify -c /etc/frp-ingress/frps-control.toml
+ExecStart=/opt/frp_0.72.0_linux_amd64/frps -c /etc/frp-ingress/frps-control.toml
+Restart=on-failure
+RestartSec=5s
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+CapabilityBoundingSet=
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,26 @@
+# frps for the chart's https mode (frp.mode: https), for a VPS with no frps yet.
+# Install as /etc/frp/frps.toml. The token is supplied by frps.service from
+# /etc/frp/frp-token; create it with: umask 077; openssl rand -hex 32 > /etc/frp/frp-token
+# and put the same value in the cluster Secret used by frp.existingSecret.
+
+# Clients and the HTTPS entry. Open these two ports in the firewall.
+bindAddr = "0.0.0.0"
+bindPort = 7000
+# Public HTTPS entry. frps routes by the TLS server name and forwards the
+# encrypted stream, so no certificate is configured here.
+vhostHTTPSPort = 443
+
+# Every client must present the token.
+auth.method = "token"
+auth.additionalScopes = ["HeartBeats", "NewWorkConns"]
+auth.tokenSource.type = "file"
+auth.tokenSource.file.path = "/run/credentials/frps.service/frp-token"
+
+# Refuse clients that do not enable TLS on the control connection. frpc in the
+# chart always enables it. frps generates its own certificate; to have frpc
+# verify it, set transport.tls.certFile and keyFile to a certificate issued by
+# a CA you trust and keep frp.tls.verify enabled in the chart.
+transport.tls.force = true
+
+log.to = "console"
+log.disablePrintColor = true

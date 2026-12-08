@@ -1,0 +1,75 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: frp-ingress-demo-content
+  namespace: frp-demo
+data:
+  index.html: |
+    FRP Ingress is working.
+  exact.txt: |
+    FRP Ingress exact path is working.
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: frp-ingress-demo
+  namespace: frp-demo
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: frp-ingress-demo}
+  template:
+    metadata:
+      labels: {app: frp-ingress-demo}
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: http
+          image: public.ecr.aws/docker/library/busybox:1.37.0-musl@sha256:a4b7bbbb14a7e50bec3f6cbc4e2560c9b6792a7ae7062637bdfc25793817d4ff
+          command: ["/bin/busybox", "httpd", "-f", "-p", "8080", "-h", "/www"]
+          ports: [{name: http, containerPort: 8080}]
+          readinessProbe: {httpGet: {path: /, port: http}, periodSeconds: 3}
+          resources: {requests: {cpu: 10m, memory: 4Mi}, limits: {memory: 32Mi}}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          volumeMounts: [{name: www, mountPath: /www, readOnly: true}]
+      volumes:
+        - name: www
+          configMap: {name: frp-ingress-demo-content}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: frp-ingress-demo
+  namespace: frp-demo
+spec:
+  selector: {app: frp-ingress-demo}
+  ports: [{name: http, port: 80, targetPort: http}]
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: frp-ingress-demo
+  namespace: frp-demo
+spec:
+  ingressClassName: frp
+  rules:
+    - host: demo.k8s.example.com
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend: {service: {name: frp-ingress-demo, port: {name: http}}}
+    - host: api.k8s.example.com
+      http:
+        paths:
+          - path: /exact.txt
+            pathType: Exact
+            backend: {service: {name: frp-ingress-demo, port: {number: 80}}}

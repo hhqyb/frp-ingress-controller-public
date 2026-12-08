@@ -1,0 +1,22 @@
+serverAddr = "192.0.2.10"
+serverPort = 17443
+user = "example-ingress"
+clientID = "ingress-edge"
+loginFailExit = false
+log.to = "console"
+log.disablePrintColor = true
+auth.method = "token"
+auth.additionalScopes = ["HeartBeats", "NewWorkConns"]
+auth.tokenSource.type = "file"
+auth.tokenSource.file.path = {{ printf "%q" (print .Envs.CREDENTIALS_DIRECTORY "/token") }}
+transport.tls.enable = true
+transport.tls.useSystemCa = true
+transport.tls.serverName = "192.0.2.10"
+transport.tls.trustedCaFile = "/etc/frp-ingress/control-ca.crt"
+[[visitors]]
+name = "ingress-visitor"
+type = "stcp"
+serverName = "ingress"
+secretKey = {{ printf "%q" .Envs.FRP_STCP_KEY }}
+bindAddr = "127.0.0.1"
+bindPort = 18080

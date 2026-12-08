@@ -1,0 +1,25 @@
+{
+	admin off
+	auto_https disable_redirects
+	servers {
+		listener_wrappers {
+			proxy_protocol {
+				timeout 3s
+				allow 127.0.0.1/32
+				fallback_policy reject
+			}
+			tls
+		}
+	}
+}
+
+https://*.k8s.example.com:18443 {
+	bind 127.0.0.1
+	tls /run/credentials/frp-ingress-https.service/fullchain.pem /run/credentials/frp-ingress-https.service/privkey.pem
+	reverse_proxy 127.0.0.1:18080 {
+		header_up -Forwarded
+		header_up -X-Real-IP
+		header_up X-Forwarded-For {http.request.remote.host}
+		header_up X-Forwarded-Proto {http.request.scheme}
+	}
+}

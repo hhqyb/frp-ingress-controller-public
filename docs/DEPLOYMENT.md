@@ -1,0 +1,571 @@
+# 从零部署教程
+
+这份教程带你从**一台有公网 IP 的 VPS** 和**一个能主动访问互联网的 Kubernetes 集群**出发，把集群里的 Web 服务发布到公网 HTTPS 域名上，再挂上自己的业务，最后能干净卸载。
+
+所有示例都用下面的通用名字，换成你自己的即可：
+
+| 教程里的名字 | 含义 | 示例值 |
+|---|---|---|
+| `k8s.example.com` | 发布域名后缀 | 你的域名或它的一个子域 |
+| `203.0.113.10` | VPS 公网 IP | 你的 VPS |
+| `frps.example.com` | VPS 的公网域名 | 也可以直接用 IP |
+| `frp-system` | 放控制器的命名空间 | 任意 |
+| `frp-demo` | 放业务的命名空间 | 任意 |
+
+---
+
+## 0. 它是怎么工作的
+
+```text
+浏览器
+  │  HTTPS :443，域名 blog.k8s.example.com
+  ▼
+VPS ── frps：按 TLS 域名（SNI）认出"这是集群的流量"，原样转发加密数据
+  │        frps 不解密，VPS 上不需要证书，也不需要别的进程
+  │        集群主动连接 frps，VPS 不需要能连到集群
+  ▼
+K8s ── frpc 边车：在这里解密 TLS，转成 HTTP
+  ▼
+K8s ── 控制器 :8080：按 Ingress 里的"域名 + 路径"找到后端
+  ▼
+K8s ── 你的 Service（ClusterIP）→ Pod
+```
+
+| 部件 | 跑在哪 | 负责什么 |
+|---|---|---|
+| `frps` | VPS，一个进程 | 接收公网 `443`，按域名把流量交给集群 |
+| `frpc` + 控制器 | 集群里的一个 Pod（两个容器） | 解密 TLS；按 Ingress 路由到 Service |
+| 证书 Secret | 集群里 | 给 `frpc` 解密用，不会离开集群 |
+
+以后每加一个站点，只需要写一个 Ingress，不用动 VPS，也不用重启任何东西。
+
+### 需要知道的三个限制
+
+1. **通配证书只覆盖一级子域名**。证书 `*.k8s.example.com` 能用于 `blog.k8s.example.com`，不能用于 `a.blog.k8s.example.com`，也不能用于 `k8s.example.com` 本身（控制器也不路由它）。
+2. **后端拿不到访客的真实 IP**。frps 转发的是加密数据，`frpc` 看到的连接来自隧道内部，`X-Forwarded-For` 因此没有业务意义。需要真实 IP 时见附录 A 的 STCP 模式。
+3. **只提供 HTTPS**。没有 `80` 端口跳转，请让用户直接访问 `https://`。
+
+---
+
+## 1. 准备
+
+| 项 | 要求 | 怎么确认 |
+|---|---|---|
+| VPS | Linux + systemd，root 或 sudo，能访问 `7000` 和 `443` 端口 | 云厂商安全组放行这两个端口 |
+| 域名 | 能设置 A 记录 | 第 4 节会加一条 |
+| 集群 | Kubernetes ≥ 1.24，有 `kubectl` 管理权限，节点能拉取 `ghcr.io` | `kubectl get nodes` |
+| 工具 | `helm` ≥ 3、`git`、`openssl` | `helm version` |
+| 可选 | cert-manager，且有支持你域名的 DNS-01 签发器 | `kubectl get clusterissuer` |
+
+后面的命令都引用这几个变量。先改成你的真实值再执行；每开一个新终端都要重新设置一次：
+
+```bash
+export VPS_HOST=root@203.0.113.10        # VPS 的 SSH 目标
+export VPS_PUBLIC_IP=203.0.113.10        # VPS 公网 IP
+export DOMAIN_SUFFIX=k8s.example.com     # 发布域名后缀
+export FRPS_ADDR=frps.example.com       # 集群访问 frps 用的地址，也可以填 IP
+export RELEASE_NS=frp-system            # 控制器所在命名空间
+export APP_NS=frp-demo                  # 业务所在命名空间
+```
+
+拿到代码，之后都在这个目录里操作：
+
+```bash
+git clone https://github.com/hhqyb/frp-ingress-controller-public.git
+cd frp-ingress-controller
+```
+
+---
+
+## 2. VPS：准备 frps
+
+### 2.1 VPS 上还没有 frps
+
+登录 VPS：
+
+```bash
+ssh "$VPS_HOST"
+```
+
+安装程序。下面以 amd64 为例；arm64 把包名里的 `amd64` 换成 `arm64`，并以[官方发布页](https://github.com/fatedier/frp/releases/tag/v0.72.0)给出的校验和为准：
+
+```bash
+cd "$(mktemp -d)"
+curl -fsSL -o frp.tar.gz \
+  https://github.com/fatedier/frp/releases/download/v0.72.0/frp_0.72.0_linux_amd64.tar.gz
+echo "daf719b32ca2778770bb92955e231a07414d754378b9af328aa2642862479804  frp.tar.gz" | sha256sum -c -
+tar -xzf frp.tar.gz --strip-components=1 frp_0.72.0_linux_amd64/frps
+sudo install -m 0755 frps /usr/local/bin/frps
+```
+
+生成 token。所有 frpc 客户端登录时都要出示它：
+
+```bash
+sudo install -d -m 0755 /etc/frp
+umask 077
+openssl rand -hex 32 | sudo tee /etc/frp/frp-token >/dev/null
+```
+
+在你自己的电脑上，把仓库里的配置文件和 systemd 单元传到 VPS：
+
+```bash
+scp deploy/edge/frps/frps.toml "$VPS_HOST:/tmp/frps.toml"
+scp deploy/edge/frps/frps.service "$VPS_HOST:/tmp/frps.service"
+```
+
+回到 VPS 安装并启动：
+
+```bash
+sudo install -m 0644 /tmp/frps.toml /etc/frp/frps.toml
+sudo install -m 0644 /tmp/frps.service /etc/systemd/system/frps.service
+rm -f /tmp/frps.toml /tmp/frps.service
+sudo systemctl daemon-reload
+sudo systemctl enable --now frps
+systemctl is-active frps
+```
+
+`frps.toml` 监听 `7000`（客户端登录）和 `443`（公网 HTTPS）。确认两个端口都在监听，云厂商安全组也已放行：
+
+```bash
+ss -ltn | grep -E ':(7000|443)\b'
+```
+
+然后回到你自己的电脑，继续第 3 节。
+
+### 2.2 VPS 上已经有 frps
+
+不需要安装任何东西，也不用改它的配置，只要确认它已经把 `443` 用作 HTTPS 入口。把下面的路径换成你的 frps 配置文件路径：
+
+```bash
+ssh "$VPS_HOST" grep -nE '^(bindPort|vhostHTTPSPort)' /opt/frp/frps.toml
+```
+
+- 有 `vhostHTTPSPort = 443`：可以直接用。集群会用一个新的 FRP 用户名注册 `*.k8s.example.com`，不影响这台 frps 上的其他代理。
+- 没有：在配置里加上 `vhostHTTPSPort = 443` 再重启 frps。重启会短暂中断这台 frps 上的所有代理，请选合适的时间。
+
+另外确认两点：
+
+- 集群能访问这台 frps 的 `bindPort`。如果 frps 只监听内网地址，第 3.5 节的 `frp.serverAddr` 要填一个集群可达的地址。
+- 你知道这台 frps 的登录 token，第 3.2 节要用。
+
+### 2.3 控制通道的加密与校验
+
+集群里的 frpc 连接 frps 的那条连接叫控制通道，它始终加密。是否校验 frps 的身份，由 Helm 的 `frp.tls.verify` 决定：
+
+| frps 的情况 | 设置 |
+|---|---|
+| 没有配证书（`deploy/edge/frps/frps.toml` 的默认情况） | `frp.tls.verify: false`。连接加密，但不验证对面是不是你的 frps |
+| 配了证书（`transport.tls.certFile`、`transport.tls.keyFile`） | `frp.tls.verify: true`，`frp.tls.serverName` 填证书上的名字；私有 CA 签发的再加 `frp.tls.caSecretName` |
+
+教程按第一种走。生产环境建议给 frps 配一张证书后用第二种。
+
+---
+
+## 3. 集群：安装控制器
+
+### 3.1 建命名空间
+
+```bash
+kubectl create namespace "$RELEASE_NS"
+kubectl create namespace "$APP_NS"
+```
+
+Chart 不会替你创建命名空间。
+
+### 3.2 放入 frps 的 token
+
+```bash
+ssh "$VPS_HOST" sudo cat /etc/frp/frp-token | tr -d '\n' > token
+kubectl -n "$RELEASE_NS" create secret generic frp-ingress-auth --from-file=token=token
+rm -f token
+```
+
+如果 frps 的 token 不在 `/etc/frp/frp-token`，手动创建一个只含 token 的文件，再执行第二条命令。不要把 token 写进 Helm values 或提交到 Git。
+
+### 3.3 准备证书
+
+证书放在集群里，frpc 用它解密。二选一。
+
+**方式 A：让 cert-manager 自动签发**
+
+前提是你的 ClusterIssuer 能对 `DOMAIN_SUFFIX` 做 DNS-01 验证。在第 3.5 节的 values 里设置：
+
+```yaml
+certificate:
+  secretName: frp-ingress-web-tls
+  certManager:
+    enabled: true
+    issuerRef:
+      group: cert-manager.io
+      kind: ClusterIssuer
+      name: letsencrypt-dns01       # 你的 ClusterIssuer 名字
+```
+
+Chart 会创建 `Certificate` 并自动续期，续期后的证书在集群内自动生效，没有手工步骤（第 6.1 节）。
+
+**方式 B：使用已有的证书**
+
+准备一个 `kubernetes.io/tls` 类型的 Secret，名字与 values 里的 `certificate.secretName` 一致。证书必须覆盖你要发布的域名，通常是 `*.k8s.example.com`：
+
+```bash
+kubectl -n "$RELEASE_NS" create secret tls frp-ingress-web-tls \
+  --cert=fullchain.pem --key=privkey.pem
+```
+
+这种方式下，续期需要你自己更新这个 Secret。
+
+### 3.4 准备控制器镜像
+
+控制器镜像仓库是私有的。节点需要一个带 `read:packages` 权限的 GitHub 令牌（经典 PAT）才能拉取：
+
+```bash
+export GHCR_USER='你的 GitHub 用户名'
+export GHCR_TOKEN='带 read:packages 权限的 PAT'
+kubectl -n "$RELEASE_NS" create secret docker-registry ghcr-pull \
+  --docker-server=ghcr.io --docker-username="$GHCR_USER" --docker-password="$GHCR_TOKEN"
+unset GHCR_TOKEN
+```
+
+可用版本见仓库 Actions 的运行摘要，形如 `ghcr.io/hhqyb/frp-ingress-controller-public@sha256:…`。正式环境请用 `@sha256:` 摘要：标签可以被覆盖，摘要不会。
+
+如果节点拉不到私有镜像（例如 K3s 配置了不转发登录凭据的镜像代理），可以改用离线方式：把控制器二进制放进一个 PVC，Chart 会从 PVC 启动它。步骤见 README 的"离线 PVC"。
+
+### 3.5 安装
+
+存成 `my-values.yaml`。`digest` 一行换成 Actions 摘要里的真实摘要：
+
+```yaml
+image:
+  repository: ghcr.io/hhqyb/frp-ingress-controller-public
+  digest: sha256:0000000000000000000000000000000000000000000000000000000000000000
+  pullPolicy: IfNotPresent
+imagePullSecrets:
+  - name: ghcr-pull
+
+ingressClass:
+  name: frp
+  create: true
+
+domainSuffix: k8s.example.com
+watchNamespaces: [frp-demo]         # 业务所在的命名空间，多个写成 [a, b]
+
+frp:
+  mode: https
+  serverAddr: frps.example.com      # 集群能访问的 frps 地址
+  serverPort: 7000
+  existingSecret: frp-ingress-auth
+  tls:
+    verify: false                   # frps 没有配证书时
+
+certificate:
+  secretName: frp-ingress-web-tls
+  certManager:
+    enabled: true
+    issuerRef:
+      group: cert-manager.io
+      kind: ClusterIssuer
+      name: letsencrypt-dns01     # 你的 ClusterIssuer 名字
+```
+
+安装：
+
+```bash
+helm upgrade --install frp-ingress ./deploy/chart \
+  --namespace "$RELEASE_NS" -f my-values.yaml --wait --timeout 5m
+```
+
+### 3.6 确认
+
+```bash
+kubectl -n "$RELEASE_NS" get pods
+kubectl -n "$RELEASE_NS" logs deploy/frp-ingress -c frpc --tail=20
+```
+
+期望 Pod 为 `2/2 Running`，frpc 日志出现 `login to server success` 和 `[ingress] start proxy success`。
+
+如果 Pod 起不来并提示找不到 Secret `frp-ingress-web-tls`，说明还在等证书。用下面的命令看签发进度，签好后 Pod 会自动启动：
+
+```bash
+kubectl -n "$RELEASE_NS" get certificate
+kubectl -n "$RELEASE_NS" describe certificate frp-ingress-web-tls
+```
+
+---
+
+## 4. DNS
+
+在 DNS 服务商添加一条 A 记录，把 `*.k8s.example.com` 指向 VPS（相对于 `example.com`，主机记录填 `*.k8s`，值为 `203.0.113.10`）。只发布几个站的话，也可以逐条添加 `blog.k8s`、`api.k8s`。
+
+不用等 DNS 生效，先用 `--resolve` 验证整条链路。它只替换本机的域名解析，保留真实域名、SNI 和证书校验：
+
+```bash
+curl -sS -o /dev/null -w '%{http_code}\n' \
+  --resolve "demo.$DOMAIN_SUFFIX:443:$VPS_PUBLIC_IP" "https://demo.$DOMAIN_SUFFIX/"
+```
+
+此时还没有业务，返回 `404` 就是正确的。
+
+---
+
+## 5. 发布业务
+
+### 5.1 发布第一个站点
+
+`examples/mysite-tutorial.yaml` 是一份带完整注释的入门清单（ConfigMap + Deployment + Service + Ingress），默认使用 `frp-demo` 命名空间：
+
+```bash
+kubectl apply -f examples/mysite-tutorial.yaml
+kubectl -n "$APP_NS" rollout status deploy/mysite
+curl -fsS --resolve "mysite.$DOMAIN_SUFFIX:443:$VPS_PUBLIC_IP" "https://mysite.$DOMAIN_SUFFIX/"
+```
+
+看到页面内容，说明从浏览器到 Pod 的整条链路都通了。到这里，部署完成。
+
+### 5.2 以后怎么加站点
+
+业务已经在运行，只差一个公网域名时，写一个 Ingress 就够了。存成 `my-app-ingress.yaml`：
+
+```yaml
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: my-app
+  namespace: frp-demo
+spec:
+  ingressClassName: frp            # 必须是这个，写错就没有反应
+  rules:
+    - host: my-app.k8s.example.com
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: my-app      # 同命名空间里的 ClusterIP Service
+                port:
+                  name: http      # Service 的端口名，不是容器的 targetPort
+```
+
+```bash
+kubectl apply -f my-app-ingress.yaml
+curl -fsS "https://my-app.$DOMAIN_SUFFIX/"
+```
+
+不需要重启任何东西，控制器会在几十毫秒内生效。
+
+### 5.3 前端和 API 共用一个域名
+
+```yaml
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: portal
+  namespace: frp-demo
+spec:
+  ingressClassName: frp
+  rules:
+    - host: portal.k8s.example.com
+      http:
+        paths:
+          - path: /api           # 更长前缀优先
+            pathType: Prefix
+            backend:
+              service: {name: portal-api, port: {name: http}}
+          - path: /              # 兜底
+            pathType: Prefix
+            backend:
+              service: {name: portal-web, port: {name: http}}
+```
+
+| 请求 | 去向 | 原因 |
+|---|---|---|
+| `/api/users` | `portal-api` | `/api` 更长 |
+| `/`、`index.html` | `portal-web` | 命中 `/` |
+| `/apix` | `portal-web` | 按路径段匹配，不是字符串前缀 |
+
+不会剥掉 `/api`，后端收到的是原始路径。
+
+### 5.4 WebSocket
+
+不需要特殊配置。后端支持 WebSocket 升级时配普通 Ingress，客户端连接 `wss://你的域名/ws`，走同一个 `443`。
+
+### 5.5 业务侧要注意的四件事
+
+1. 命名空间必须在 `watchNamespaces` 里，否则 Ingress 会被忽略。新增命名空间后按 6.2 修改 values。
+2. 后端必须是 HTTP 的 ClusterIP Service。不支持 `ExternalName`、无 ClusterIP 的 Headless Service、HTTPS 上游。
+3. 不要写 `spec.tls` 和 `spec.defaultBackend`。本版本不支持，写了会让该 Ingress 的规则整体不可用。证书统一由控制器管理。
+4. 监控请访问公网域名，不要只看 Pod 的 `Ready`，它不代表隧道是通的。
+
+---
+
+## 6. 日常维护
+
+### 6.1 证书续期
+
+用 cert-manager 签发时，续期全自动：cert-manager 更新 Secret，kubelet 把新文件同步进 Pod，frpc 容器里的脚本发现文件变化后让 frpc 重新加载证书。全程不中断服务，Pod 不重启。
+
+确认自动加载是否发生：
+
+```bash
+kubectl -n "$RELEASE_NS" get certificate
+kubectl -n "$RELEASE_NS" logs deploy/frp-ingress -c frpc | grep 'reload: applied'
+curl -vI "https://mysite.$DOMAIN_SUFFIX/" 2>&1 | grep 'expire date'
+```
+
+### 6.2 修改配置
+
+改 `my-values.yaml` 后重新执行安装命令：
+
+```bash
+helm upgrade frp-ingress ./deploy/chart \
+  --namespace "$RELEASE_NS" -f my-values.yaml --wait --timeout 5m
+```
+
+| 要做的事 | 改哪里 |
+|---|---|
+| 允许新的命名空间发布 | `watchNamespaces` 追加，保留已有的 |
+| 升级控制器镜像 | `image.digest` 换成新摘要 |
+| 更换证书来源 | `certificate` 一节 |
+
+---
+
+## 7. 卸载
+
+按从小到大的顺序，任何一步都可以停在那里。
+
+### 7.1 只撤掉一个站点
+
+```bash
+kubectl delete -f my-app-ingress.yaml
+```
+
+该域名立刻返回 `404`，其他站点不受影响。
+
+### 7.2 卸载控制器
+
+```bash
+helm uninstall frp-ingress -n "$RELEASE_NS"
+```
+
+Chart 创建的资源会一并删除，包括 Chart 创建的 `Certificate`。下面这些是你手工创建的，需要自己清理。其中第二条只查看证书 Secret 是否还在，不删除它：
+
+```bash
+kubectl -n "$RELEASE_NS" delete secret frp-ingress-auth
+kubectl -n "$RELEASE_NS" get secret frp-ingress-web-tls --ignore-not-found
+kubectl -n "$RELEASE_NS" delete secret ghcr-pull --ignore-not-found
+kubectl delete namespace "$RELEASE_NS" "$APP_NS"
+```
+
+第二条只列出证书 Secret，不删除它。不再需要证书时执行下面这条；cert-manager 签发的证书 Secret 不属于 Helm release，需要手动删除：
+
+```bash
+kubectl -n "$RELEASE_NS" delete secret frp-ingress-web-tls --ignore-not-found
+```
+
+> 删除 `Certificate` 后，cert-manager 偶尔会重新签发一次 Secret。卸载后再查一遍，如果 Secret 还在而你不需要它，用上面的命令删除。
+
+确认集群里没有残留，下面两条命令都不应有输出：
+
+```bash
+kubectl get ingressclass frp --ignore-not-found
+kubectl get clusterrole | grep frp-ingress
+```
+
+### 7.3 撤掉 VPS 上的 frps
+
+只有在这台 frps 专门为本项目安装、并且不再有其他客户端使用它时才执行。
+
+```bash
+ssh "$VPS_HOST"
+```
+
+```bash
+sudo systemctl disable --now frps
+sudo rm -f /etc/systemd/system/frps.service /etc/frp/frps.toml
+sudo rm -f /etc/frp/frp-token
+sudo systemctl daemon-reload
+```
+
+如果 frps 上还有别的代理在运行，不要执行这一步。
+
+### 7.4 撤掉 DNS
+
+删除 `*.k8s` 这条 A 记录。
+
+---
+
+## 8. 故障排查
+
+| 现象 | 先看哪里 |
+|---|---|
+| 域名不解析 | `dig +short blog.k8s.example.com`；通配记录只覆盖一级子域名 |
+| 证书报错 | 访问的域名是否在证书范围内；`kubectl -n "$RELEASE_NS" get certificate` 是否 `READY` |
+| `404` | Ingress 的 `host` 拼写；命名空间是否在 `watchNamespaces` 里；`ingressClassName` 是否为 `frp`；`Exact` 路径是否多了或少尾斜杠 |
+| `503` | 控制器是否就绪；Service 名或端口名是否写错；是否有重复路由 |
+| `502` 或连接被重置 | frps 上该域名的注册是否仍在；后端是否有 Ready 的 Endpoint；后端是否真的是 HTTP |
+| Pod 一直 `ContainerCreating` | 证书 Secret 是否存在；镜像是否能拉取 |
+| frpc 日志反复重连 | `frp.serverAddr` 和 `frp.serverPort` 是否能从集群访问；token 是否正确 |
+| 日志出现 `reload: frpc kept the previous certificate` | Secret 里的证书和私钥不匹配，修正后脚本会自动重试 |
+
+常用命令：
+
+```bash
+kubectl -n "$RELEASE_NS" get pods,certificate
+kubectl -n "$RELEASE_NS" logs deploy/frp-ingress -c frpc --tail=50
+kubectl -n "$RELEASE_NS" logs deploy/frp-ingress -c controller --tail=50
+kubectl -n "$APP_NS" get endpointslice -l kubernetes.io/service-name=my-app
+```
+
+VPS 上看 frps 是否收到注册（它只打印代理名和类型，不打印 token）：
+
+```bash
+ssh "$VPS_HOST" journalctl -u frps -n 30 -o cat
+```
+
+---
+
+## 9. 附录 A：STCP 模式
+
+`frp.mode: stcp` 是 v0.2 之前的方案，现在只在两种情况下使用：
+
+- frps 的 `443` 不能用于本项目，也不方便新增一个 HTTPS 入口端口。
+- 后端需要访客的真实 IP 地址。
+
+它的代价是 VPS 上要多运行两个进程：一个 STCP visitor 和一个终止 TLS 的反向代理（Caddy 或 nginx），证书也必须同步到 VPS。相关文件在 `deploy/edge/stcp/`，其中：
+
+| 路径 | 内容 |
+|---|---|
+| `deploy/edge/stcp/README.md` | 部署步骤，以及从 STCP 迁移到 https 模式的方法 |
+| `deploy/edge/stcp/visitor/` | visitor 的配置模板、systemd 单元和 Caddy、nginx 的参考配置 |
+
+---
+
+## 10. 附录 B：文件清单与速查
+
+| 路径 | 内容 |
+|---|---|
+| `deploy/chart/` | Helm Chart：控制器、frpc 边车、证书、RBAC、IngressClass |
+| `deploy/chart/values.yaml` | 所有可配置项及其说明 |
+| `deploy/edge/frps/` | 全新 VPS 上的 frps 配置和 systemd 单元 |
+| `deploy/edge/stcp/` | STCP 模式的 VPS 侧文件 |
+| `examples/mysite-tutorial.yaml` | 新手练习：四件套完整注释 |
+| `examples/public-demo.yaml` | 两个域名的最小示例 |
+| `.github/workflows/images.yml` | 推送后自动测试并构建双架构镜像 |
+
+```bash
+# 装
+helm upgrade --install frp-ingress ./deploy/chart -n "$RELEASE_NS" -f my-values.yaml --wait
+
+# 加站
+kubectl apply -f my-app-ingress.yaml
+
+# 看
+kubectl -n "$RELEASE_NS" get pods
+curl -fsS "https://my-app.$DOMAIN_SUFFIX/"
+
+# 撤站
+kubectl delete -f my-app-ingress.yaml
+
+# 拆
+helm uninstall frp-ingress -n "$RELEASE_NS"
+```

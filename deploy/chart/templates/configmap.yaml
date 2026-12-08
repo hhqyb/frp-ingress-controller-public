@@ -1,0 +1,10 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "frp-ingress.fullname" . }}-client
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "frp-ingress.labels" . | nindent 4 }}
+data:
+  frpc.toml: |
+    {{- include "frp-ingress.clientConfig" . | nindent 4 }}

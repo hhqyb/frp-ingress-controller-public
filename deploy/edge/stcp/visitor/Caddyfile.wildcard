@@ -1,0 +1,13 @@
+# Create *.k8s.example.com DNS first. Use a valid wildcard certificate, normally
+# issued with DNS-01. Caddy must be able to read these files; reload on renewal.
+# Add this block to your existing Caddyfile; do not replace unrelated sites.
+*.k8s.example.com {
+	tls /etc/frp-ingress/tls/fullchain.pem /etc/frp-ingress/tls/privkey.pem
+	reverse_proxy 127.0.0.1:18080 {
+		header_up -Forwarded
+		header_up -X-Real-IP
+		# Supply a single address, not an incoming forwarding chain.
+		header_up X-Forwarded-For {http.request.remote.host}
+		header_up X-Forwarded-Proto {http.request.scheme}
+	}
+}

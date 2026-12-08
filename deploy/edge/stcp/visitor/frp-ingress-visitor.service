@@ -1,0 +1,31 @@
+[Unit]
+Description=Loopback visitor for FRP Kubernetes Ingress
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+DynamicUser=yes
+# visitor.env contains FRP_STCP_KEY, mode 0600, owned by root.
+EnvironmentFile=/etc/frp-ingress/visitor.env
+# Source is the existing frps token, copied to a root-only file (not the TOML).
+LoadCredential=frp-token:/etc/frp-ingress/token
+ExecStartPre=/opt/frp_0.72.0_linux_amd64/frpc verify -c /etc/frp-ingress/frpc-visitor.toml
+ExecStart=/opt/frp_0.72.0_linux_amd64/frpc -c /etc/frp-ingress/frpc-visitor.toml
+Restart=on-failure
+RestartSec=5s
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+CapabilityBoundingSet=
+
+[Install]
+WantedBy=multi-user.target

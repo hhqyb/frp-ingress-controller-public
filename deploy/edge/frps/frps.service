@@ -1,0 +1,32 @@
+[Unit]
+Description=FRP server for Kubernetes FRP Ingress
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+DynamicUser=yes
+# Token for all frpc clients, mode 0600, owned by root.
+LoadCredential=frp-token:/etc/frp/frp-token
+# Install the frps 0.72.0 binary here, or adjust both paths.
+ExecStartPre=/usr/local/bin/frps verify -c /etc/frp/frps.toml
+ExecStart=/usr/local/bin/frps -c /etc/frp/frps.toml
+Restart=on-failure
+RestartSec=5s
+# Bind ports 7000 and 443 without a root user.
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+
+[Install]
+WantedBy=multi-user.target

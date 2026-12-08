@@ -1,0 +1,13 @@
+bindAddr = "192.0.2.10"
+bindPort = 17443
+proxyBindAddr = "127.0.0.1"
+auth.method = "token"
+auth.additionalScopes = ["HeartBeats", "NewWorkConns"]
+auth.tokenSource.type = "file"
+auth.tokenSource.file.path = {{ printf "%q" (print .Envs.CREDENTIALS_DIRECTORY "/token") }}
+transport.tls.force = true
+transport.tls.certFile = "/etc/frp-ingress/control.crt"
+transport.tls.keyFile = {{ printf "%q" (print .Envs.CREDENTIALS_DIRECTORY "/tls-key") }}
+allowPorts = [{single = 65535}]
+log.to = "console"
+log.disablePrintColor = true

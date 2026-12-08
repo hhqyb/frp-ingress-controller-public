@@ -1,0 +1,28 @@
+# Install as /etc/frp-ingress/frpc-visitor.toml on the frps host.
+# If frps does not bind loopback, use the local address it actually listens on.
+serverAddr = "127.0.0.1"
+serverPort = 7000 # Must match the existing frps bindPort and Helm value.
+user = "example-ingress" # Must match frp.user in the Helm chart.
+clientID = "ingress-edge" # Must differ from the pod's clientID.
+loginFailExit = false
+log.to = "console"
+log.disablePrintColor = true
+
+auth.method = "token"
+auth.additionalScopes = ["HeartBeats", "NewWorkConns"]
+auth.tokenSource.type = "file"
+auth.tokenSource.file.path = {{ printf "%q" (print .Envs.CREDENTIALS_DIRECTORY "/frp-token") }}
+
+transport.tls.enable = true
+transport.tls.useSystemCa = true
+transport.tls.serverName = "frps.example.com" # Must match the frps control certificate.
+# Enable for a private CA, and set frp.tls.caSecretName on the Kubernetes side.
+# transport.tls.trustedCaFile = "/etc/frp-ingress/ca.crt"
+
+[[visitors]]
+name = "ingress-visitor"
+type = "stcp"
+serverName = "ingress" # Must match frp.proxyName in the Helm chart.
+secretKey = {{ printf "%q" .Envs.FRP_STCP_KEY }}
+bindAddr = "127.0.0.1"
+bindPort = 18080

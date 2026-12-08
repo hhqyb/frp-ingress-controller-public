@@ -1,0 +1,17 @@
+# Deployment overrides of the STCP deployment that was installed first; no
+# credentials are stored in Helm values. frp.mode stays stcp so that upgrading
+# this release keeps the private tunnel. To move to https mode, follow
+# docs/DEPLOYMENT.md, appendix A.
+offlineController:
+  existingClaim: frp-ingress-controller-bin
+watchNamespaces: [frp-demo]
+domainSuffix: k8s.example.com
+frp:
+  mode: stcp
+  image: ghcr.io/fatedier/frpc:v0.72.0@sha256:2f03e9a5ec8fc9cc4bd869ddd481ead0b2c4956129a35f392198a8a02300304e
+  serverAddr: "192.0.2.10"
+  serverPort: 17443
+  tls:
+    verify: true
+    serverName: "192.0.2.10"
+    caSecretName: frp-ingress-control-ca

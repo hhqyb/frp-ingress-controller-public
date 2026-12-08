@@ -1,0 +1,25 @@
+{{- if and (eq .Values.frp.mode "https") .Values.certificate.certManager.enabled }}
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: {{ include "frp-ingress.fullname" . }}-web-tls
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "frp-ingress.labels" . | nindent 4 }}
+spec:
+  secretName: {{ .Values.certificate.secretName | quote }}
+  dnsNames:
+    {{- if .Values.certificate.certManager.dnsNames }}
+    {{- toYaml .Values.certificate.certManager.dnsNames | nindent 4 }}
+    {{- else }}
+    - {{ printf "*.%s" .Values.domainSuffix | quote }}
+    {{- end }}
+  duration: {{ .Values.certificate.certManager.duration | quote }}
+  {{- with .Values.certificate.certManager.renewBefore }}
+  renewBefore: {{ . | quote }}
+  {{- end }}
+  privateKey:
+    {{- toYaml .Values.certificate.certManager.privateKey | nindent 4 }}
+  issuerRef:
+    {{- toYaml .Values.certificate.certManager.issuerRef | nindent 4 }}
+{{- end }}

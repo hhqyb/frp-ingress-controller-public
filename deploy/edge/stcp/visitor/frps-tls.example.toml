@@ -1,0 +1,10 @@
+# Merge these keys into the active frps TOML only if it lacks a suitable
+# certificate. Do not use this fragment in place of the complete configuration.
+# Use a certificate whose SAN covers frps.example.com (or the configured TLS name).
+# The frps service account must be able to read the certificate and key.
+transport.tls.certFile = "/etc/frp-ingress/control/fullchain.pem"
+transport.tls.keyFile = "/etc/frp-ingress/control/privkey.pem"
+
+# Check all existing FRP clients before making TLS mandatory for them:
+# transport.tls.force = true
+# No new vhost port, allowPorts range or proxyBindAddr change is needed for STCP.

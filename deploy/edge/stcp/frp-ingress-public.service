@@ -1,0 +1,28 @@
+[Unit]
+Description=Register only the Kubernetes Ingress wildcard with existing FRPS
+Wants=network-online.target frp-ingress-https.service
+After=network-online.target frps.service frp-ingress-https.service
+
+[Service]
+Type=simple
+DynamicUser=yes
+LoadCredential=token:/etc/frp-ingress/credentials/edge-token
+ExecStartPre=/opt/frp_0.72.0_linux_amd64/frpc verify -c /etc/frp-ingress/frpc-public.toml
+ExecStart=/opt/frp_0.72.0_linux_amd64/frpc -c /etc/frp-ingress/frpc-public.toml
+Restart=on-failure
+RestartSec=5s
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+CapabilityBoundingSet=
+
+[Install]
+WantedBy=multi-user.target

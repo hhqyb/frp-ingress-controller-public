@@ -1,0 +1,94 @@
+# 新手练习：从零发布一个属于你自己的网站
+#
+# 用法：
+#   kubectl apply -f examples/mysite-tutorial.yaml     ← 上线
+#   kubectl delete -f examples/mysite-tutorial.yaml    ← 全部撤销
+#
+# 这个文件里 4 段话就是 4 个"零件"，用 --- 分隔。顺序是固定套路：
+#   1. ConfigMap  —— 网站的 HTML 内容（改文字只改这里）
+#   2. Deployment —— 跑一个能把这些文件发出去的进程
+#   3. Service    —— 给这个进程一个集群内部固定地址
+#   4. Ingress    —— 规定"哪个网址"走这个 Service（本项目负责接到公网）
+
+# ── 1. 内容：把下面的文字换成你自己的 ─────────────────────────────
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: mysite-content
+  namespace: frp-demo # 本项目只认 frp-demo，先别换
+data:
+  index.html: |
+    <!doctype html>
+    <meta charset="utf-8">
+    <title>我的第一个站点</title>
+    <h1>上线成功</h1>
+    <p>这个页面是我自己部署的。</p>
+---
+# ── 2. 进程：把这个页面发出去（一般不用改）─────────────────────────
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: mysite
+  namespace: frp-demo
+spec:
+  replicas: 1 # 副本数：跑几份。1 份够用
+  selector:
+    matchLabels: {app: mysite}
+  template:
+    metadata:
+      labels: {app: mysite}
+    spec:
+      # frp-demo 开了"严格模式"，这几行安全设置照抄即可，删掉会被拒绝运行
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: http
+          # 一个极小的静态文件服务器，直接把 ConfigMap 里的文件发出去
+          image: public.ecr.aws/docker/library/busybox:1.37.0-musl@sha256:a4b7bbbb14a7e50bec3f6cbc4e2560c9b6792a7ae7062637bdfc25793817d4ff
+          command: ["/bin/busybox", "httpd", "-f", "-p", "8080", "-h", "/www"]
+          ports: [{name: http, containerPort: 8080}]
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          volumeMounts:
+            - {name: www, mountPath: /www, readOnly: true}
+      volumes:
+        - name: www
+          configMap: {name: mysite-content}
+---
+# ── 3. 地址：集群内部的门牌号（名字要和第 4 段对得上）──────────────
+apiVersion: v1
+kind: Service
+metadata:
+  name: mysite
+  namespace: frp-demo
+spec:
+  selector: {app: mysite} # 对应第 2 段的 labels
+  ports:
+    - name: http # 端口取名，第 4 段按这个名字找
+      port: 80
+      targetPort: 8080 # 对应容器的 containerPort
+---
+# ── 4. 网址：决定哪个域名指向这个 Service ─────────────────────────
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: mysite
+  namespace: frp-demo
+spec:
+  ingressClassName: frp # 必须是 frp，写错就不生效
+  rules:
+    - host: mysite.k8s.example.com # 只支持 k8s.example.com 下一级子域名
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: mysite # 对应第 3 段的 name
+                port:
+                  name: http # 对应第 3 段的端口名

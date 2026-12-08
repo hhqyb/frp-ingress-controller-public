@@ -1,0 +1,21 @@
+serverAddr = "127.0.0.1"
+serverPort = 7000
+user = "k8s-ingress-public"
+clientID = "ingress-public-443"
+loginFailExit = false
+log.to = "console"
+log.disablePrintColor = true
+auth.method = "token"
+auth.tokenSource.type = "file"
+auth.tokenSource.file.path = {{ printf "%q" (print .Envs.CREDENTIALS_DIRECTORY "/token") }}
+# The legacy frps listener has a generated certificate; this connection stays
+# on VPS loopback. The separate K3s control channel strictly validates its CA.
+transport.tls.enable = true
+transport.tls.useSystemCa = false
+[[proxies]]
+name = "https"
+type = "https"
+customDomains = ["*.k8s.example.com"]
+localIP = "127.0.0.1"
+localPort = 18443
+transport.proxyProtocolVersion = "v2"
