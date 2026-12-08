@@ -6,12 +6,12 @@ TLS mode: https
   {{ .Release.Namespace }}/{{ .Values.certificate.secretName }}.
 {{- if .Values.certificate.certManager.enabled }}
   cert-manager issues it through {{ .Values.certificate.certManager.issuerRef.kind }}/{{ .Values.certificate.certManager.issuerRef.name }}.
+  Wait for it:
+    kubectl -n {{ .Release.Namespace }} wait certificate/{{ include "frp-ingress.fullname" . }}-web-tls \
+      --for=condition=Ready --timeout=5m
 {{- else }}
   Create that Secret yourself; it must cover *.{{ .Values.domainSuffix }}.
 {{- end }}
-  Wait for it:
-    kubectl -n {{ .Release.Namespace }} wait certificate {{ include "frp-ingress.fullname" . }}-web-tls \
-      --for=condition=Ready --timeout=5m
 {{- else }}
 
 TLS mode: stcp

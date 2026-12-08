@@ -71,8 +71,8 @@ export APP_NS=frp-demo                  # 业务所在命名空间
 拿到代码，之后都在这个目录里操作：
 
 ```bash
-git clone https://github.com/hhqyb/frp-ingress-controller-public.git
-cd frp-ingress-controller
+git clone --branch v0.2.0-public.1 --depth 1 https://github.com/hhqyb/frp-ingress-controller-public.git
+cd frp-ingress-controller-public
 ```
 
 ---
@@ -157,7 +157,7 @@ ssh "$VPS_HOST" grep -nE '^(bindPort|vhostHTTPSPort)' /opt/frp/frps.toml
 | 没有配证书（`deploy/edge/frps/frps.toml` 的默认情况） | `frp.tls.verify: false`。连接加密，但不验证对面是不是你的 frps |
 | 配了证书（`transport.tls.certFile`、`transport.tls.keyFile`） | `frp.tls.verify: true`，`frp.tls.serverName` 填证书上的名字；私有 CA 签发的再加 `frp.tls.caSecretName` |
 
-教程按第一种走。生产环境建议给 frps 配一张证书后用第二种。
+示例 values 的 `verify: false` 只适合尚未配置证书的初次验证。已有受信任证书时不要关闭校验：把 `verify` 改为 `true`，填入证书 SAN 对应的 `serverName`。私有 CA 场景先执行 `kubectl -n "$RELEASE_NS" create secret generic frp-ingress-control-ca --from-file=ca.crt=/安全路径/ca.crt`（命名空间需已创建），再设置 `frp.tls.caSecretName: frp-ingress-control-ca`。只导入 CA 公钥证书，不导入任何私钥。配置和验收详见 [FRP 7000 控制通道身份校验](FRP-7000-TLS.md)。
 
 ---
 
@@ -175,12 +175,12 @@ Chart 不会替你创建命名空间。
 ### 3.2 放入 frps 的 token
 
 ```bash
-ssh "$VPS_HOST" sudo cat /etc/frp/frp-token | tr -d '\n' > token
-kubectl -n "$RELEASE_NS" create secret generic frp-ingress-auth --from-file=token=token
-rm -f token
+set -o pipefail
+ssh -T "$VPS_HOST" 'sudo test -s /etc/frp/frp-token && sudo cat /etc/frp/frp-token' \
+  | kubectl -n "$RELEASE_NS" create secret generic frp-ingress-auth --from-file=token=/dev/stdin
 ```
 
-如果 frps 的 token 不在 `/etc/frp/frp-token`，手动创建一个只含 token 的文件，再执行第二条命令。不要把 token 写进 Helm values 或提交到 Git。
+若复用现有 frps，请先确认实际的凭据来源；用正确的路径替换上例，或用 `--from-file=token=/安全路径/token` 从已有文件创建 Secret。若 SSH 或管道失败，先修正并重建 Secret，再继续。不要把 token 写进 Helm values 或提交到 Git。
 
 ### 3.3 准备证书
 
@@ -198,7 +198,7 @@ certificate:
     issuerRef:
       group: cert-manager.io
       kind: ClusterIssuer
-      name: letsencrypt-dns01       # 你的 ClusterIssuer 名字
+      name: letsencrypt-dnspod       # 你的 ClusterIssuer 名字
 ```
 
 Chart 会创建 `Certificate` 并自动续期，续期后的证书在集群内自动生效，没有手工步骤（第 6.1 节）。
@@ -216,31 +216,17 @@ kubectl -n "$RELEASE_NS" create secret tls frp-ingress-web-tls \
 
 ### 3.4 准备控制器镜像
 
-控制器镜像仓库是私有的。节点需要一个带 `read:packages` 权限的 GitHub 令牌（经典 PAT）才能拉取：
-
-```bash
-export GHCR_USER='你的 GitHub 用户名'
-export GHCR_TOKEN='带 read:packages 权限的 PAT'
-kubectl -n "$RELEASE_NS" create secret docker-registry ghcr-pull \
-  --docker-server=ghcr.io --docker-username="$GHCR_USER" --docker-password="$GHCR_TOKEN"
-unset GHCR_TOKEN
-```
-
-可用版本见仓库 Actions 的运行摘要，形如 `ghcr.io/hhqyb/frp-ingress-controller-public@sha256:…`。正式环境请用 `@sha256:` 摘要：标签可以被覆盖，摘要不会。
-
-如果节点拉不到私有镜像（例如 K3s 配置了不转发登录凭据的镜像代理），可以改用离线方式：把控制器二进制放进一个 PVC，Chart 会从 PVC 启动它。步骤见 README 的"离线 PVC"。
+下文采用公开的 `ghcr.io/hhqyb/frp-ingress-controller-public:v0.2.0-public.1`（Linux amd64/arm64），不需要 PAT、`imagePullSecrets` 或 PVC。部署固定镜像摘要，升级时以发布流水线给出的摘要为准。仅使用自己构建的私有镜像时才配置 `imagePullSecrets`；完全离线的环境可参考 [离线 PVC](../README.md#离线-pvc)。
 
 ### 3.5 安装
 
-存成 `my-values.yaml`。`digest` 一行换成 Actions 摘要里的真实摘要：
+存成 `my-values.yaml`，将域名、签发器和命名空间改成自己的值：
 
 ```yaml
 image:
   repository: ghcr.io/hhqyb/frp-ingress-controller-public
-  digest: sha256:0000000000000000000000000000000000000000000000000000000000000000
+  digest: sha256:d3382b0f12d2783892a86f3c639ae3a9108245b5d38f8aa972e1802be902fd98
   pullPolicy: IfNotPresent
-imagePullSecrets:
-  - name: ghcr-pull
 
 ingressClass:
   name: frp
@@ -264,7 +250,7 @@ certificate:
     issuerRef:
       group: cert-manager.io
       kind: ClusterIssuer
-      name: letsencrypt-dns01     # 你的 ClusterIssuer 名字
+      name: letsencrypt-dnspod     # 你的 ClusterIssuer 名字
 ```
 
 安装：
@@ -287,7 +273,7 @@ kubectl -n "$RELEASE_NS" logs deploy/frp-ingress -c frpc --tail=20
 
 ```bash
 kubectl -n "$RELEASE_NS" get certificate
-kubectl -n "$RELEASE_NS" describe certificate frp-ingress-web-tls
+kubectl -n "$RELEASE_NS" describe certificate frp-ingress-web-tls  # release 名为 frp-ingress；否则用 <release>-web-tls
 ```
 
 ---
@@ -314,7 +300,8 @@ curl -sS -o /dev/null -w '%{http_code}\n' \
 `examples/mysite-tutorial.yaml` 是一份带完整注释的入门清单（ConfigMap + Deployment + Service + Ingress），默认使用 `frp-demo` 命名空间：
 
 ```bash
-kubectl apply -f examples/mysite-tutorial.yaml
+sed -e "s/k8s\.example\.com/$DOMAIN_SUFFIX/g" -e "s/^  namespace: frp-demo$/  namespace: $APP_NS/" examples/mysite-tutorial.yaml | kubectl apply -f -
+# 若自定义了 ingressClass.name，也要同步示例中的 ingressClassName。
 kubectl -n "$APP_NS" rollout status deploy/mysite
 curl -fsS --resolve "mysite.$DOMAIN_SUFFIX:443:$VPS_PUBLIC_IP" "https://mysite.$DOMAIN_SUFFIX/"
 ```
@@ -453,8 +440,9 @@ Chart 创建的资源会一并删除，包括 Chart 创建的 `Certificate`。�
 kubectl -n "$RELEASE_NS" delete secret frp-ingress-auth
 kubectl -n "$RELEASE_NS" get secret frp-ingress-web-tls --ignore-not-found
 kubectl -n "$RELEASE_NS" delete secret ghcr-pull --ignore-not-found
-kubectl delete namespace "$RELEASE_NS" "$APP_NS"
 ```
+
+仅当两个命名空间都是为本示例专建、且确认没有其他应用时，才执行 `kubectl delete namespace "$RELEASE_NS" "$APP_NS"`；要保留证书就不要删除它所在的命名空间。私有 CA Secret 也只在确认没有其他实例使用时清理。
 
 第二条只列出证书 Secret，不删除它。不再需要证书时执行下面这条；cert-manager 签发的证书 Secret 不属于 Helm release，需要手动删除：
 

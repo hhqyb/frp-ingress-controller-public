@@ -38,18 +38,14 @@ FRP Ingress Controller 把**没有公网入口的 Kubernetes 集群里的 Web �
 - `https` 模式下后端拿不到访客的真实 IP，`X-Forwarded-For` 是隧道内部地址。
 - 只提供 HTTPS 入口，没有 `80` 端口跳转。
 
-> 公开版使用 `example.com/frp-ingress-controller` 作为 IngressClass 标识。旧版实例不能直接覆盖升级：先以不同类名安装，验证新入口，再迁移 Ingress。
-
 ## 2. 快速开始
 
-完整的分步骤教程（含 DNS、证书、应用案例、卸载）见 **[docs/DEPLOYMENT.md](docs/DEPLOYMENT.md)**。最小的 Helm values 如下：
+完整步骤（含 DNS、证书、应用与卸载）见 **[部署教程](docs/DEPLOYMENT.md)**。先按教程检出公开版本 `v0.2.0-public.1`：下方镜像必须搭配公开版 Chart，两者使用相同的 IngressClass 控制器标识。公开镜像可匿名拉取，无需 PAT 或 PVC。
 
 ```yaml
 image:
   repository: ghcr.io/hhqyb/frp-ingress-controller-public
-  digest: sha256:<Actions 摘要里的摘要>
-imagePullSecrets:
-  - name: ghcr-pull
+  digest: sha256:d3382b0f12d2783892a86f3c639ae3a9108245b5d38f8aa972e1802be902fd98
 
 domainSuffix: k8s.example.com     # 发布域名后缀
 watchNamespaces: [frp-demo]        # 允许发布业务的命名空间，必须已存在
@@ -70,9 +66,11 @@ certificate:
 ```
 
 ```bash
-kubectl create namespace frp-system frp-demo
+kubectl create namespace frp-system
+kubectl create namespace frp-demo
 kubectl -n frp-system create secret generic frp-ingress-auth --from-file=token=token
 helm upgrade --install frp-ingress ./deploy/chart -n frp-system -f my-values.yaml --wait
+# 先将 examples/mysite-tutorial.yaml 的 host 改为 mysite.<你的域名后缀>。
 kubectl apply -f examples/mysite-tutorial.yaml
 ```
 
@@ -166,17 +164,11 @@ helm upgrade frp-ingress ./deploy/chart -n frp-system -f my-values.yaml --wait
 
 节点无法从私有仓库拉取控制器镜像时，可以把控制器二进制放进一个 PVC，Chart 会从 `/frp-bin/frp-ingress-controller` 启动它。这种方式只解决控制器镜像；frpc 的基础镜像仍需要节点能拉取。
 
-1. 从容器归档里提取二进制。`dist/` 下有 `linux-amd64` 和 `linux-arm64` 两种，按节点架构选择：
+1. 从与 Chart 匹配的源码构建 Linux 二进制，`GOARCH` 按节点换成 `arm64` 或 `amd64`，然后记录 SHA-256：
 
    ```bash
-   python3 - <<'PY'
-   import io, json, tarfile
-   src = "dist/frp-ingress-controller-0.1.0-linux-arm64.tar"   # 换成你实际拥有的归档和架构
-   with tarfile.open(src) as img:
-       layer = img.extractfile(json.load(img.extractfile("manifest.json"))[0]["Layers"][0]).read()
-   with tarfile.open(fileobj=io.BytesIO(layer)) as fs:
-       open("frp-ingress-controller", "wb").write(fs.extractfile("frp-ingress-controller").read())
-   PY
+   CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -mod=readonly -trimpath -o ./frp-ingress-controller ./cmd/frp-ingress-controller
+   shasum -a 256 ./frp-ingress-controller
    ```
 
 2. 在 release 命名空间创建一个 PVC（`storageClassName` 换成集群里存在的），用一个挂载了它的临时 Pod 把二进制写入 PVC 根目录并赋予可执行权限。
@@ -218,7 +210,7 @@ kubectl -n frp-demo get endpointslice -l kubernetes.io/service-name=my-app
 | Git 事件 | 输出 |
 |---|---|
 | 推送 `main` | `ghcr.io/hhqyb/frp-ingress-controller-public:sha-<完整提交 SHA>` |
-| 推送版本标签 `vX.Y.Z` 或 `vX.Y.Z-rc.N` | 同名标签，如 `ghcr.io/hhqyb/frp-ingress-controller-public:v0.2.0-public.1` |
+| 推送版本标签 `vX.Y.Z` 或 `vX.Y.Z-rc.N` | 同名标签，如 `ghcr.io/hhqyb/frp-ingress-controller-public:v0.2.0` |
 | 指向 `main` 的 PR | 只测试和构建，不推送镜像 |
 
 镜像同时支持 `linux/amd64` 与 `linux/arm64`，使用仓库自带的 `GITHUB_TOKEN`，不会自动更新任何部署。工作流摘要会记录镜像 digest，正式部署建议用它固定版本。发布新版本：
@@ -228,7 +220,7 @@ git tag -a v0.2.1 -m "Release v0.2.1"
 git push origin refs/tags/v0.2.1
 ```
 
-GHCR 包是私有的，拉取时使用有该包访问权限、带 `read:packages` 的 GitHub 经典 PAT，并在 release 命名空间准备 `imagePullSecrets`。
+[公开镜像](https://github.com/users/hhqyb/packages/container/package/frp-ingress-controller-public)可以匿名拉取。只有选择自己构建的私有镜像时，才需要只读凭据和 `imagePullSecrets`。控制通道 TLS 的普通 `frpc` 配置见 [FRP 7000 身份校验教程](docs/FRP-7000-TLS.md)。
 
 ## 9. 文件与验证
 
