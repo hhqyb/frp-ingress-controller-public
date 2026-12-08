@@ -15,7 +15,7 @@ apiVersion: v1
 kind: ConfigMap
 metadata:
   name: mysite-content
-  namespace: frp-demo # 本项目只认 frp-demo，先别换
+  namespace: frp-demo
 data:
   index.html: |
     <!doctype html>

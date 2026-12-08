@@ -71,7 +71,7 @@ export APP_NS=frp-demo                  # 业务所在命名空间
 拿到代码，之后都在这个目录里操作：
 
 ```bash
-git clone --branch v0.2.0-public.1 --depth 1 https://github.com/hhqyb/frp-ingress-controller-public.git
+git clone --branch v0.3.0 --depth 1 https://github.com/hhqyb/frp-ingress-controller-public.git
 cd frp-ingress-controller-public
 ```
 
@@ -216,7 +216,7 @@ kubectl -n "$RELEASE_NS" create secret tls frp-ingress-web-tls \
 
 ### 3.4 准备控制器镜像
 
-下文采用公开的 `ghcr.io/hhqyb/frp-ingress-controller-public:v0.2.0-public.1`（Linux amd64/arm64），不需要 PAT、`imagePullSecrets` 或 PVC。部署固定镜像摘要，升级时以发布流水线给出的摘要为准。仅使用自己构建的私有镜像时才配置 `imagePullSecrets`；完全离线的环境可参考 [离线 PVC](../README.md#离线-pvc)。
+下文采用公开的 `ghcr.io/hhqyb/frp-ingress-controller-public:v0.3.0`（Linux amd64/arm64），不需要 PAT、`imagePullSecrets` 或 PVC。部署固定镜像摘要，升级时以发布流水线给出的摘要为准。仅使用自己构建的私有镜像时才配置 `imagePullSecrets`；完全离线的环境可参考 [离线 PVC](../README.md#离线-pvc)。
 
 ### 3.5 安装
 
@@ -225,7 +225,7 @@ kubectl -n "$RELEASE_NS" create secret tls frp-ingress-web-tls \
 ```yaml
 image:
   repository: ghcr.io/hhqyb/frp-ingress-controller-public
-  digest: sha256:d3382b0f12d2783892a86f3c639ae3a9108245b5d38f8aa972e1802be902fd98
+  digest: sha256:70c16ab2cb72798988e48a96821884ecf5245fc26cd16373671c373c1fb00e14
   pullPolicy: IfNotPresent
 
 ingressClass:
@@ -233,7 +233,8 @@ ingressClass:
   create: true
 
 domainSuffix: k8s.example.com
-watchNamespaces: [frp-demo]         # 业务所在的命名空间，多个写成 [a, b]
+watchAllNamespaces: false          # 默认：只监听下面列出的命名空间
+watchNamespaces: [frp-demo]         # 多个可写成 [frp-demo, apps]；全局模式填 []
 
 frp:
   mode: https
@@ -300,7 +301,7 @@ curl -sS -o /dev/null -w '%{http_code}\n' \
 `examples/mysite-tutorial.yaml` 是一份带完整注释的入门清单（ConfigMap + Deployment + Service + Ingress），默认使用 `frp-demo` 命名空间：
 
 ```bash
-sed -e "s/k8s\.example\.com/$DOMAIN_SUFFIX/g" -e "s/^  namespace: frp-demo$/  namespace: $APP_NS/" examples/mysite-tutorial.yaml | kubectl apply -f -
+sed -e "s/k8s\.example\.com/$DOMAIN_SUFFIX/g" -e "s/^  namespace: frp-demo\([[:space:]]*#.*\)\{0,1\}$/  namespace: $APP_NS/" examples/mysite-tutorial.yaml | kubectl apply -f -
 # 若自定义了 ingressClass.name，也要同步示例中的 ingressClassName。
 kubectl -n "$APP_NS" rollout status deploy/mysite
 curl -fsS --resolve "mysite.$DOMAIN_SUFFIX:443:$VPS_PUBLIC_IP" "https://mysite.$DOMAIN_SUFFIX/"
@@ -338,7 +339,7 @@ kubectl apply -f my-app-ingress.yaml
 curl -fsS "https://my-app.$DOMAIN_SUFFIX/"
 ```
 
-不需要重启任何东西，控制器会在几十毫秒内生效。
+如果命名空间已在监听范围内，新增 Ingress 不需要重启；等待控制器收到变更后再测试。
 
 ### 5.3 前端和 API 共用一个域名
 
@@ -376,10 +377,73 @@ spec:
 
 不需要特殊配置。后端支持 WebSocket 升级时配普通 Ingress，客户端连接 `wss://你的域名/ws`，走同一个 `443`。
 
-### 5.5 业务侧要注意的四件事
+### 5.5 真实案例：把已有的 Gitea 接进来
+
+不需要重装 Gitea，也不需要把 NodePort 改成 ClusterIP。先看 Service：
+
+```bash
+kubectl -n gitea get svc gitea
+kubectl -n gitea get endpointslice -l kubernetes.io/service-name=gitea
+kubectl get ingressclass
+```
+
+假设 `PORT(S)` 显示 `3000:30300/TCP`，Ingress 填 **3000（Service 端口）**，不是 30300（节点端口），也不是 `targetPort`。若没有可用的 Endpoint，先修好应用再建 Ingress。以下是完整文件 `gitea-ingress.yaml`；保存时缩进用空格，不用 Tab：
+
+```yaml
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: gitea-frp
+  namespace: gitea
+spec:
+  ingressClassName: frp
+  rules:
+    - host: gitea.k8s.example.com
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: gitea
+                port:
+                  number: 3000
+```
+
+把 `host` 换成证书覆盖的业务域名，`ingressClassName` 换成部署时实际设置的类名。白名单模式下，先按第 6.2 节加入 `gitea`；全局模式不用改 Helm。不要给这份 Ingress 加 `spec.tls`，证书由 FRP 入口统一管理。
+
+```bash
+kubectl apply --dry-run=server -f gitea-ingress.yaml
+kubectl apply -f gitea-ingress.yaml
+curl -I --resolve "gitea.$DOMAIN_SUFFIX:443:$VPS_PUBLIC_IP" "https://gitea.$DOMAIN_SUFFIX/"
+```
+
+看到 Gitea 页面或符合应用预期的登录跳转后，再确认已有 DNS 记录指向该 VPS。若跳回旧域名或 `http://`，检查 Gitea 的公开地址 `ROOT_URL`。这个示例只发布 Web/HTTPS，不发布 Gitea 的 SSH；不要为了验证入口而关闭应用登录或注册限制。
+
+### 5.6 实操：给新命名空间发布一个站点
+
+用现成的站点示例做第二次练习。假设你已设置 `DOMAIN_SUFFIX`、`VPS_PUBLIC_IP`，且 IngressClass 使用默认的 `frp`。
+
+```bash
+kubectl create namespace apps
+```
+
+白名单模式先把 `apps` 加入 `watchNamespaces`（保留原有项），再按第 6.2 节升级；全局模式直接执行下一段。以下命令只改示例的命名空间和域名，不修改原文件：
+
+```bash
+sed -e 's/^  namespace: frp-demo\([[:space:]]*#.*\)\{0,1\}$/  namespace: apps/' \
+  -e "s/mysite\.k8s\.example\.com/lab.$DOMAIN_SUFFIX/" \
+  examples/mysite-tutorial.yaml | kubectl apply -f -
+kubectl -n apps rollout status deployment/mysite --timeout=2m
+curl -fsS --resolve "lab.$DOMAIN_SUFFIX:443:$VPS_PUBLIC_IP" "https://lab.$DOMAIN_SUFFIX/"
+```
+
+预期看到示例网页。若返回 `404`，先排查 IngressClass、监听范围和 `host`；若 DNS 尚未配置，只要 `--resolve` 能通过，就先不用改其他配置。测试结束可执行 `kubectl -n apps delete ingress,service,deployment mysite`，并删除示例 ConfigMap `mysite-content`；不要删除已有业务共用的命名空间。
+
+### 5.7 业务侧要注意的四件事
 
 1. 白名单模式下，命名空间必须在 `watchNamespaces` 里；显式开启全命名空间模式后，新命名空间自动纳入监听。模式切换见 6.2。
-2. 后端必须是 HTTP 的 ClusterIP Service。不支持 `ExternalName`、无 ClusterIP 的 Headless Service、HTTPS 上游。
+2. 后端必须使用 HTTP，并且 Service 有可路由的 ClusterIP。拥有 ClusterIP 的 NodePort Service 也可以，例如上面的 Gitea。不支持 `ExternalName`、Headless Service 和 HTTPS 上游。
 3. 不要写 `spec.tls` 和 `spec.defaultBackend`。本版本不支持，写了会让该 Ingress 的规则整体不可用。证书统一由控制器管理。
 4. 监控请访问公网域名，不要只看 Pod 的 `Ready`，它不代表隧道是通的。
 
@@ -412,7 +476,25 @@ helm upgrade frp-ingress ./deploy/chart \
 |---|---|
 | 允许新的命名空间发布 | `watchNamespaces` 追加，保留已有的；也可以启用下方全命名空间模式 |
 
-若使用支持该功能的新 Chart **和**控制器镜像，可显式配置 `watchAllNamespaces: true` 和 `watchNamespaces: []`，再升级一次。以后新增的命名空间会自动纳入监听，无需再次升级。仅处理匹配 `ingressClass.name` 和域名后缀的 Ingress。仅对可信用户开放该类的发布权限；共享集群建议使用命名空间白名单，或用准入策略约束可声明的域名。
+**选一种模式，不要混用：**
+
+| 想怎么用 | `watchAllNamespaces` | `watchNamespaces` |
+|---|---|---|
+| 只允许指定命名空间发布（默认） | `false` | 至少填一个，例如 `[frp-demo, apps]` |
+| 新建命名空间也能直接发布 | `true` | `[]`，不要保留旧白名单 |
+
+模式切换用 v0.3.0 的 Chart 和镜像一起升级。切换会重建单副本入口，已有站点可能短暂中断，不需要重启 VPS 的 `frps`。全局模式开启后，新建命名空间不需要再升级或重启。两种模式都只处理匹配 `ingressClass.name` 和域名后缀的 Ingress；共享集群建议用白名单或用准入规则限制哪些命名空间能声明哪些域名。
+
+**如果 `my-values.yaml` 丢了**，先用 `helm list -A` 确认原来的 release，导出已保存的 values，再改其中的字段：
+
+```bash
+(umask 077; helm get values frp-ingress -n "$RELEASE_NS" -o yaml > my-values.recovered.yaml)
+# 编辑 my-values.recovered.yaml 后，从对应版本的源码目录执行：
+helm upgrade frp-ingress ./deploy/chart \
+  -n "$RELEASE_NS" -f my-values.recovered.yaml --wait --timeout 5m
+```
+
+如果在用旧版，升级前还要把恢复文件的 `image.repository`、`image.digest` 对照第 3.5 节更新；保持原有域名、证书和 frps 配置。
 | 升级控制器镜像 | `image.digest` 换成新摘要 |
 | 更换证书来源 | `certificate` 一节 |
 
@@ -490,7 +572,7 @@ sudo systemctl daemon-reload
 |---|---|
 | 域名不解析 | `dig +short blog.k8s.example.com`；通配记录只覆盖一级子域名 |
 | 证书报错 | 访问的域名是否在证书范围内；`kubectl -n "$RELEASE_NS" get certificate` 是否 `READY` |
-| `404` | Ingress 的 `host` 拼写；命名空间是否在 `watchNamespaces` 里；`ingressClassName` 是否为 `frp`；`Exact` 路径是否多了或少尾斜杠 |
+| `404` | Ingress 的 `host` 拼写；若用白名单，命名空间是否在 `watchNamespaces` 里；`ingressClassName` 是否与 Helm 配置一致；`Exact` 路径是否多了或少尾斜杠 |
 | `503` | 控制器是否就绪；Service 名或端口名是否写错；是否有重复路由 |
 | `502` 或连接被重置 | frps 上该域名的注册是否仍在；后端是否有 Ready 的 Endpoint；后端是否真的是 HTTP |
 | Pod 一直 `ContainerCreating` | 证书 Secret 是否存在；镜像是否能拉取 |

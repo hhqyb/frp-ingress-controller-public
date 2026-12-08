@@ -40,15 +40,16 @@ FRP Ingress Controller 把**没有公网入口的 Kubernetes 集群里的 Web �
 
 ## 2. 快速开始
 
-完整步骤（含 DNS、证书、应用与卸载）见 **[部署教程](docs/DEPLOYMENT.md)**。先按教程检出公开版本 `v0.2.0-public.1`：下方镜像必须搭配公开版 Chart，两者使用相同的 IngressClass 控制器标识。公开镜像可匿名拉取，无需 PAT 或 PVC。
+完整步骤（含 DNS、证书、应用与卸载）见 **[部署教程](docs/DEPLOYMENT.md)**。先按教程检出公开版本 `v0.3.0`：下方镜像必须搭配公开版 Chart，两者使用相同的 IngressClass 控制器标识。公开镜像可匿名拉取，无需 PAT 或 PVC。
 
 ```yaml
 image:
   repository: ghcr.io/hhqyb/frp-ingress-controller-public
-  digest: sha256:d3382b0f12d2783892a86f3c639ae3a9108245b5d38f8aa972e1802be902fd98
+  digest: sha256:70c16ab2cb72798988e48a96821884ecf5245fc26cd16373671c373c1fb00e14
 
 domainSuffix: k8s.example.com     # 发布域名后缀
-watchNamespaces: [frp-demo]        # 允许发布业务的命名空间，必须已存在
+watchAllNamespaces: false         # 默认只监听下面列出的命名空间
+watchNamespaces: [frp-demo]        # 全局模式设为 true 并把本行改成 []
 
 frp:
   mode: https
@@ -78,7 +79,7 @@ kubectl apply -f examples/mysite-tutorial.yaml
 
 ## 3. 使用用例
 
-下面的示例以 `frp-demo` 命名空间、`k8s.example.com` 后缀为例，换成你自己的即可。
+刚接触 Kubernetes？先按[第一个站点](docs/DEPLOYMENT.md#51-发布第一个站点)跑通，再试[接入已有 Gitea](docs/DEPLOYMENT.md#55-真实案例把已有的-gitea-接进来)或[为新命名空间发布站点](docs/DEPLOYMENT.md#56-实操给新命名空间发布一个站点)。下面的示例以 `frp-demo` 和 `k8s.example.com` 为例，换成你的命名空间和域名即可。
 
 ### 用例 A：给已有服务加一个 HTTPS 域名
 
@@ -191,7 +192,7 @@ kubectl -n frp-system logs deploy/frp-ingress -c frpc | grep 'reload: applied'
 |---|---|
 | 域名无法解析 | A 记录是否指向服务器；通配记录只覆盖一级子域名 |
 | TLS 校验失败 | 访问的域名是否在证书范围内；`kubectl get certificate` 是否就绪。不要用 `-k` 掩盖 |
-| `404` | Ingress 的 `host` 拼写；命名空间是否在 `watchNamespaces` 里；`ingressClassName` 是否为 `frp`；`Exact` 是否区分尾斜杠 |
+| `404` | 检查 Ingress 的 `host`、类名、白名单（仅白名单模式）和 `Exact` 路径的尾斜杠 |
 | `503` | 控制器是否就绪；Service 和端口名是否正确；是否有重复路由或使用了不支持的字段 |
 | `502` 或连接被重置 | frps 上该域名的注册是否仍在；后端 Service 是否有 Ready 的 Endpoint；后端是否真的是 HTTP |
 | Pod 卡在 `ContainerCreating` | 证书 Secret 是否存在；镜像是否能拉取 |
@@ -210,7 +211,7 @@ kubectl -n frp-demo get endpointslice -l kubernetes.io/service-name=my-app
 | Git 事件 | 输出 |
 |---|---|
 | 推送 `main` | `ghcr.io/hhqyb/frp-ingress-controller-public:sha-<完整提交 SHA>` |
-| 推送版本标签 `vX.Y.Z` 或 `vX.Y.Z-rc.N` | 同名标签，如 `ghcr.io/hhqyb/frp-ingress-controller-public:v0.2.0` |
+| 推送版本标签 `vX.Y.Z` 或 `vX.Y.Z-rc.N` | 同名标签，如 `ghcr.io/hhqyb/frp-ingress-controller-public:v0.3.0` |
 | 指向 `main` 的 PR | 只测试和构建，不推送镜像 |
 
 镜像同时支持 `linux/amd64` 与 `linux/arm64`，使用仓库自带的 `GITHUB_TOKEN`，不会自动更新任何部署。工作流摘要会记录镜像 digest，正式部署建议用它固定版本。发布新版本：
