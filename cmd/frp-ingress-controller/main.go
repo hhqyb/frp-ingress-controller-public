@@ -123,10 +123,25 @@ func run(parent context.Context, logger *slog.Logger) error {
 	}
 	defer healthListener.Close()
 
-	logger.Info("starting controller", "class", cfg.className, "domain_suffix", cfg.domainSuffix, "namespaces", cfg.namespaces)
+	// Without Chart configuration retain the standalone binary's HTTPS-only behavior.
+	mode := os.Getenv("HTTP_MODE")
+	var plain *http.Server
+	switch mode {
+	case "redirect", "proxy":
+		plain = &http.Server{Addr: "127.0.0.1:8082", Handler: proxy.PlainHTTP(mode == "redirect"),
+			ReadHeaderTimeout: dataServer.ReadHeaderTimeout, IdleTimeout: dataServer.IdleTimeout, MaxHeaderBytes: dataServer.MaxHeaderBytes}
+	case "", "disabled":
+		mode = "disabled"
+	default:
+		return fmt.Errorf("invalid HTTP_MODE %q", mode)
+	}
+	logger.Info("starting controller", "http_mode", mode, "class", cfg.className, "domain_suffix", cfg.domainSuffix, "namespaces", cfg.namespaces)
 	done := make(chan struct{})
 	go func() { defer close(done); c.Run(ctx) }()
-	errs := make(chan error, 2)
+	errs := make(chan error, 3)
+	if plain != nil {
+		go func() { errs <- plain.ListenAndServe() }()
+	}
 	go func() { errs <- dataServer.Serve(dataListener) }()
 	go func() { errs <- healthServer.Serve(healthListener) }()
 
@@ -141,6 +156,9 @@ func run(parent context.Context, logger *slog.Logger) error {
 	shutdown, finish := context.WithTimeout(context.Background(), 10*time.Second)
 	defer finish()
 	_ = healthServer.Close()
+	if plain != nil && plain.Shutdown(shutdown) != nil {
+		_ = plain.Close()
+	}
 	if dataServer.Shutdown(shutdown) != nil {
 		_ = dataServer.Close()
 	}

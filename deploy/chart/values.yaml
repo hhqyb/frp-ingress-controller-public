@@ -2,7 +2,7 @@
 # push the controller to, for example ghcr.io/<owner>/frp-ingress-controller.
 image:
   repository: ""
-  tag: "0.2.0"
+  tag: "v0.4.0"
   # Optional: a full sha256 digest. When specified, overrides tag.
   digest: ""
   pullPolicy: IfNotPresent
@@ -26,6 +26,11 @@ domainSuffix: ""
 watchNamespaces: []
 # Opt in to cluster-wide read-only watches. Keep watchNamespaces empty in this mode.
 watchAllNamespaces: false
+
+# HTTPS mode only. redirect/proxy also require vhostHTTPPort on frps.
+# disabled: no HTTP registration; redirect: 308 to HTTPS; proxy: plaintext HTTP.
+http:
+  mode: redirect
 
 frp:
   # https: frpc registers one HTTPS proxy on frps and terminates TLS inside

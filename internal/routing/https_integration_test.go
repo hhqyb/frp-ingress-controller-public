@@ -27,6 +27,12 @@ import (
 // rendered frpc configuration, the runner script, TLS termination in the
 // plugin and certificate hot reload. Everything stays on loopback.
 func TestHTTPSTunnelWithRenderedConfig(t *testing.T) {
+	for _, mode := range []string{"redirect", "proxy", "disabled"} {
+		t.Run(mode, func(t *testing.T) { testWebTunnel(t, mode) })
+	}
+}
+
+func testWebTunnel(t *testing.T, mode string) {
 	frpc, frps := frpTestBinaries(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
@@ -75,6 +81,12 @@ func TestHTTPSTunnelWithRenderedConfig(t *testing.T) {
 		vhostPort, adminPort = freeLoopbackPort(t), freeLoopbackPort(t)
 	}
 
+	plain := httptest.NewServer(p.PlainHTTP(mode == "redirect"))
+	t.Cleanup(plain.Close)
+	httpPort := freeLoopbackPort(t)
+	for httpPort == serverPort || httpPort == adminPort || httpPort == vhostPort {
+		httpPort = freeLoopbackPort(t)
+	}
 	serverConfig := filepath.Join(dir, "frps.toml")
 	writeTestFile(t, serverConfig, fmt.Sprintf(`
 bindAddr = "127.0.0.1"
@@ -87,7 +99,8 @@ transport.tls.force = true
 transport.tls.certFile = %q
 transport.tls.keyFile = %q
 vhostHTTPSPort = %d
-`, serverPort, token, filepath.Join(dir, "server.crt"), filepath.Join(dir, "server.key"), vhostPort))
+vhostHTTPPort = %d
+`, serverPort, token, filepath.Join(dir, "server.crt"), filepath.Join(dir, "server.key"), vhostPort, httpPort))
 
 	root := filepath.Join("..", "..")
 	render := func(template string) map[string]string {
@@ -97,7 +110,7 @@ vhostHTTPSPort = %d
 			"--set-string", "domainSuffix="+zone, "--set", "watchNamespaces={demo}",
 			"--set-string", "frp.serverAddr=127.0.0.1", "--set", "frp.serverPort="+strconv.Itoa(serverPort),
 			"--set-string", "frp.tls.serverName="+serverName, "--set-string", "frp.tls.caSecretName=frp-test-ca",
-			"--show-only", template).CombinedOutput()
+			"--set-string", "http.mode="+mode, "--show-only", template).CombinedOutput()
 		if err != nil {
 			t.Fatalf("render %s: %v: %s", template, err, out)
 		}
@@ -108,7 +121,11 @@ vhostHTTPSPort = %d
 		return cm.Data
 	}
 	podConfig := filepath.Join(dir, "frpc-pod.toml")
+	if strings.Contains(render("templates/configmap.yaml")["frpc.toml"], `type = "http"`) != (mode != "disabled") {
+		t.Fatal("wrong HTTP registration")
+	}
 	writeTestFile(t, podConfig, strings.NewReplacer(
+		"localPort = 8082", fmt.Sprintf("localPort = %d", plain.Listener.Addr().(*net.TCPAddr).Port),
 		`"/etc/frp/auth/token"`, strconv.Quote(tokenFile),
 		`"/etc/frp/ca/ca.crt"`, strconv.Quote(filepath.Join(dir, "ca.crt")),
 		`localAddr = "127.0.0.1:8080"`, fmt.Sprintf(`localAddr = "127.0.0.1:%d"`, dataPort),
@@ -217,6 +234,27 @@ vhostHTTPSPort = %d
 	expect(demo, "/v10", 200, "b "+withPort(demo)+" /v10 https")
 	expect(api, "/", 200, "a "+withPort(api)+" / https")
 	expect("unknown."+zone, "/", 404, "")
+	if mode != "disabled" {
+		client := &http.Client{Transport: &http.Transport{}, Timeout: 3 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+		defer client.CloseIdleConnections()
+		const path = "/v1/test?q=a%2Fb&x=1"
+		req, _ := http.NewRequestWithContext(ctx, http.MethodPost, fmt.Sprintf("http://127.0.0.1:%d%s", httpPort, path), nil)
+		req.Host = demo
+		req.Header.Set("X-Forwarded-Proto", "https")
+		resp, err := client.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if mode == "redirect" {
+			if resp.StatusCode != 308 || resp.Header.Get("Location") != "https://"+demo+path {
+				t.Fatalf("unexpected redirect: %d %s", resp.StatusCode, resp.Header.Get("Location"))
+			}
+		} else if resp.StatusCode != 200 || string(body) != "a "+demo+" "+path+" http" {
+			t.Fatalf("unexpected proxy: %d %q", resp.StatusCode, body)
+		}
+	}
 	// The plugin rejects a Host header that differs from the TLS name.
 	if got := request(demo, api, "/"); got.status != http.StatusMisdirectedRequest {
 		t.Fatalf("SNI %s with Host %s got %d, want %d", demo, api, got.status, http.StatusMisdirectedRequest)

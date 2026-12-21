@@ -10,6 +10,31 @@ import (
 	"testing"
 )
 
+func TestPlainRedirect(t *testing.T) {
+	p := NewProxy(slog.New(slog.NewTextHandler(io.Discard, nil)))
+	p.Update(&Table{byHost: map[string][]route{"demo.example.com": {{path: "/app", backend: "unused"}}}})
+	for _, tc := range []struct {
+		host, path string
+		code       int
+		location   string
+	}{
+		{"Demo.Example.com:80", "/app/a%20b?x=1&x=2", 308, "https://demo.example.com/app/a%20b?x=1&x=2"},
+		{"demo.example.com", "/app?", 308, "https://demo.example.com/app?"},
+		{"outside.example.net", "/app", 404, ""},
+		{"demo.example.com", "/application", 404, ""},
+		{"demo.example.com", "//outside.example.net", 400, ""},
+	} {
+		r := httptest.NewRequest(http.MethodPost, tc.path, nil)
+		r.Host = tc.host
+		r.Header.Set("X-Forwarded-Host", "other.example.net")
+		w := httptest.NewRecorder()
+		p.PlainHTTP(true).ServeHTTP(w, r)
+		if w.Code != tc.code || w.Header().Get("Location") != tc.location {
+			t.Errorf("%s%s: %d %q", tc.host, tc.path, w.Code, w.Header().Get("Location"))
+		}
+	}
+}
+
 func TestProxyForwardsOnlyAllowedHeaders(t *testing.T) {
 	type captured struct {
 		Host, URI string

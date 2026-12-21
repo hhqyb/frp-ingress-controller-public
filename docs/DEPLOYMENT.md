@@ -43,7 +43,7 @@ K8s ── 你的 Service（ClusterIP）→ Pod
 
 1. **通配证书只覆盖一级子域名**。证书 `*.k8s.example.com` 能用于 `blog.k8s.example.com`，不能用于 `a.blog.k8s.example.com`，也不能用于 `k8s.example.com` 本身（控制器也不路由它）。
 2. **后端拿不到访客的真实 IP**。frps 转发的是加密数据，`frpc` 看到的连接来自隧道内部，`X-Forwarded-For` 因此没有业务意义。需要真实 IP 时见附录 A 的 STCP 模式。
-3. **只提供 HTTPS**。没有 `80` 端口跳转，请让用户直接访问 `https://`。
+3. **HTTP 默认 308 跳转 HTTPS**。仅需 HTTPS 时设置 `http.mode: disabled`，详见第 5.8 节。
 
 ---
 
@@ -51,7 +51,7 @@ K8s ── 你的 Service（ClusterIP）→ Pod
 
 | 项 | 要求 | 怎么确认 |
 |---|---|---|
-| VPS | Linux + systemd，root 或 sudo，能访问 `7000` 和 `443` 端口 | 云厂商安全组放行这两个端口 |
+| VPS | Linux + systemd，root 或 sudo，能访问 `7000`、`443` 和默认 `80` 端口 | 按用途放行对应端口 |
 | 域名 | 能设置 A 记录 | 第 4 节会加一条 |
 | 集群 | Kubernetes ≥ 1.24，有 `kubectl` 管理权限，节点能拉取 `ghcr.io` | `kubectl get nodes` |
 | 工具 | `helm` ≥ 3、`git`、`openssl` | `helm version` |
@@ -71,7 +71,7 @@ export APP_NS=frp-demo                  # 业务所在命名空间
 拿到代码，之后都在这个目录里操作：
 
 ```bash
-git clone --branch v0.3.0 --depth 1 https://github.com/hhqyb/frp-ingress-controller-public.git
+git clone --branch v0.4.0 --depth 1 https://github.com/hhqyb/frp-ingress-controller-public.git
 cd frp-ingress-controller-public
 ```
 
@@ -124,10 +124,10 @@ sudo systemctl enable --now frps
 systemctl is-active frps
 ```
 
-`frps.toml` 监听 `7000`（客户端登录）和 `443`（公网 HTTPS）。确认两个端口都在监听，云厂商安全组也已放行：
+`frps.toml` 监听 `7000`（客户端登录）、`443`（公网 HTTPS）和 `80`（公网 HTTP）。确认所需端口都在监听，云厂商安全组也已放行：
 
 ```bash
-ss -ltn | grep -E ':(7000|443)\b'
+ss -ltn | grep -E ':(7000|80|443)\b'
 ```
 
 然后回到你自己的电脑，继续第 3 节。
@@ -137,11 +137,11 @@ ss -ltn | grep -E ':(7000|443)\b'
 不需要安装任何东西，也不用改它的配置，只要确认它已经把 `443` 用作 HTTPS 入口。把下面的路径换成你的 frps 配置文件路径：
 
 ```bash
-ssh "$VPS_HOST" grep -nE '^(bindPort|vhostHTTPSPort)' /opt/frp/frps.toml
+ssh "$VPS_HOST" 'grep -nE "^(bindPort|vhostHTTPPort|vhostHTTPSPort)" /opt/frp/frps.toml'
 ```
 
-- 有 `vhostHTTPSPort = 443`：可以直接用。集群会用一个新的 FRP 用户名注册 `*.k8s.example.com`，不影响这台 frps 上的其他代理。
-- 没有：在配置里加上 `vhostHTTPSPort = 443` 再重启 frps。重启会短暂中断这台 frps 上的所有代理，请选合适的时间。
+- 有 `vhostHTTPSPort = 443`，且默认模式还要有 `vhostHTTPPort = 80`，并确保目标域名没有被占用。集群会用一个新的 FRP 用户名注册 `*.k8s.example.com`，不影响这台 frps 上的其他代理。
+- 没有：在配置里加上缺失的 `vhostHTTPSPort = 443` 和所需的 `vhostHTTPPort = 80` 再重启 frps。重启会短暂中断这台 frps 上的所有代理，请选合适的时间。
 
 另外确认两点：
 
@@ -216,7 +216,7 @@ kubectl -n "$RELEASE_NS" create secret tls frp-ingress-web-tls \
 
 ### 3.4 准备控制器镜像
 
-下文采用公开的 `ghcr.io/hhqyb/frp-ingress-controller-public:v0.3.0`（Linux amd64/arm64），不需要 PAT、`imagePullSecrets` 或 PVC。部署固定镜像摘要，升级时以发布流水线给出的摘要为准。仅使用自己构建的私有镜像时才配置 `imagePullSecrets`；完全离线的环境可参考 [离线 PVC](../README.md#离线-pvc)。
+下文采用公开的 `ghcr.io/hhqyb/frp-ingress-controller-public:v0.4.0`（Linux amd64/arm64），不需要 PAT、`imagePullSecrets` 或 PVC。示例使用版本标签；如需固定镜像摘要，升级时以发布流水线给出的摘要为准。仅使用自己构建的私有镜像时才配置 `imagePullSecrets`；完全离线的环境可参考 [离线 PVC](../README.md#离线-pvc)。
 
 ### 3.5 安装
 
@@ -225,7 +225,8 @@ kubectl -n "$RELEASE_NS" create secret tls frp-ingress-web-tls \
 ```yaml
 image:
   repository: ghcr.io/hhqyb/frp-ingress-controller-public
-  digest: sha256:70c16ab2cb72798988e48a96821884ecf5245fc26cd16373671c373c1fb00e14
+  tag: v0.4.0
+  digest: ""  # 固定制品时填入本版本发布摘要
   pullPolicy: IfNotPresent
 
 ingressClass:
@@ -233,6 +234,9 @@ ingressClass:
   create: true
 
 domainSuffix: k8s.example.com
+http:
+  mode: redirect  # redirect / proxy / disabled
+
 watchAllNamespaces: false          # 默认：只监听下面列出的命名空间
 watchNamespaces: [frp-demo]         # 多个可写成 [frp-demo, apps]；全局模式填 []
 
@@ -449,6 +453,36 @@ curl -fsS --resolve "lab.$DOMAIN_SUFFIX:443:$VPS_PUBLIC_IP" "https://lab.$DOMAIN
 
 ---
 
+### 5.8 HTTP 入口：跳转、直接代理或关闭
+
+v0.4.0 在 `frp.mode: https` 下增加一个独立的 HTTP 入口。`http` 与 `frp` 在 YAML 中同级；一个 release 下的所有站点使用同一个模式。STCP 仍由外部反向代理处理 HTTP。
+
+| `http.mode` | 访问已匹配站点的 HTTP 地址 | HTTPS |
+|---|---|---|
+| `redirect`（默认） | 308 跳到同域名的 HTTPS 标准端口 443，保留路径和查询参数 | 正常代理 |
+| `proxy` | 明文转给同一 Ingress 后端，应用自己仍可能跳转 | 正常代理 |
+| `disabled` | 不向 frps 注册 HTTP，不接管端口 80 | 正常代理 |
+
+**老用户升级**：先取得 v0.4.0 Chart，备份原 values，保留命名空间模式、签发器、Secret 和类名。旧版的 `image.digest` 会覆盖新标签，必须更新或清空。如果 VPS 无法提供 `vhostHTTPPort = 80`，或者通配 HTTP 域名已被其他代理占用，先用 `disabled`。本例按 release `frp-ingress` 演示，先用 `helm list -A` 查看实际名称。
+
+```bash
+umask 077
+helm get values frp-ingress -n "$RELEASE_NS" -o yaml > before-v040.local.yaml
+helm upgrade frp-ingress ./deploy/chart -n "$RELEASE_NS" \
+  -f before-v040.local.yaml --set-string image.tag=v0.4.0 --set-string image.digest= \
+  --set-string http.mode=redirect --wait --timeout 5m
+kubectl -n "$RELEASE_NS" logs deploy/frp-ingress -c frpc --tail=30
+```
+
+以上命令适用于公开镜像且无离线 PVC 的实例；首次安装请使用第 3.5 节。持久使用时，把新版本和模式也写入日常使用的 values 文件。`redirect` 和 `proxy` 需同时看到 `ingress` 和 `ingress-http` 注册成功。下面以第 5.1 节的站点为例，**不要加 `-L`**：
+
+```bash
+curl -sS -D - -o /dev/null --resolve "mysite.$DOMAIN_SUFFIX:80:$VPS_PUBLIC_IP" "http://mysite.$DOMAIN_SUFFIX/?from=demo"
+curl -fsS --resolve "mysite.$DOMAIN_SUFFIX:443:$VPS_PUBLIC_IP" "https://mysite.$DOMAIN_SUFFIX/?from=demo"
+```
+
+默认第一条应返回 `308`，`Location` 以 `https://mysite.` 开头，结尾是 `/?from=demo`；第二条显示页面。未匹配的域名或路径返回 404，不跳转。308 可能被浏览器缓存；切换模式请用 curl 复测。首次 HTTP 请求本身没有加密，登录、密码库和 API 应直接使用 HTTPS，WebSocket 用 `wss://`。`disabled` 不会关掉共享 VPS 的 80 端口。
+
 ## 6. 日常维护
 
 ### 6.1 证书续期
@@ -483,7 +517,7 @@ helm upgrade frp-ingress ./deploy/chart \
 | 只允许指定命名空间发布（默认） | `false` | 至少填一个，例如 `[frp-demo, apps]` |
 | 新建命名空间也能直接发布 | `true` | `[]`，不要保留旧白名单 |
 
-模式切换用 v0.3.0 的 Chart 和镜像一起升级。切换会重建单副本入口，已有站点可能短暂中断，不需要重启 VPS 的 `frps`。全局模式开启后，新建命名空间不需要再升级或重启。两种模式都只处理匹配 `ingressClass.name` 和域名后缀的 Ingress；共享集群建议用白名单或用准入规则限制哪些命名空间能声明哪些域名。
+模式切换用 v0.4.0 的 Chart 和镜像一起升级。切换会重建单副本入口，已有站点可能短暂中断，不需要重启 VPS 的 `frps`。全局模式开启后，新建命名空间不需要再升级或重启。两种模式都只处理匹配 `ingressClass.name` 和域名后缀的 Ingress；共享集群建议用白名单或用准入规则限制哪些命名空间能声明哪些域名。
 
 **如果 `my-values.yaml` 丢了**，先用 `helm list -A` 确认原来的 release，导出已保存的 values，再改其中的字段：
 

@@ -49,6 +49,8 @@ spec:
           {{- end }}
           imagePullPolicy: {{ .Values.image.pullPolicy }}
           env:
+            - name: HTTP_MODE
+              value: {{ ternary .Values.http.mode "disabled" (eq .Values.frp.mode "https") | quote }}
             - name: INGRESS_CLASS
               value: {{ .Values.ingressClass.name | quote }}
             - name: DOMAIN_SUFFIX

@@ -36,18 +36,22 @@ FRP Ingress Controller 把**没有公网入口的 Kubernetes 集群里的 Web �
 - 通配证书只覆盖一级子域名：`blog.k8s.example.com` 可以，`a.blog.k8s.example.com` 不行。控制器本身不限制层级，证书决定层级。
 - 控制器不路由后缀本身：`domainSuffix` 是 `k8s.example.com` 时，Host 为 `k8s.example.com` 的请求返回 `404`。
 - `https` 模式下后端拿不到访客的真实 IP，`X-Forwarded-For` 是隧道内部地址。
-- 只提供 HTTPS 入口，没有 `80` 端口跳转。
+- `http.mode` 默认为 `redirect`：匹配路由的 HTTP 请求以 308 跳转至 HTTPS。`proxy` 允许明文代理，`disabled` 只注册 HTTPS。前两种需要 frps 监听 `vhostHTTPPort = 80`。详见部署教程第 5.8 节。
 
 ## 2. 快速开始
 
-完整步骤（含 DNS、证书、应用与卸载）见 **[部署教程](docs/DEPLOYMENT.md)**。先按教程检出公开版本 `v0.3.0`：下方镜像必须搭配公开版 Chart，两者使用相同的 IngressClass 控制器标识。公开镜像可匿名拉取，无需 PAT 或 PVC。
+完整步骤（含 DNS、证书、应用与卸载）见 **[部署教程](docs/DEPLOYMENT.md)**。先按教程检出公开版本 `v0.4.0`：下方镜像必须搭配公开版 Chart，两者使用相同的 IngressClass 控制器标识。公开镜像可匿名拉取，无需 PAT 或 PVC。
 
 ```yaml
 image:
   repository: ghcr.io/hhqyb/frp-ingress-controller-public
-  digest: sha256:70c16ab2cb72798988e48a96821884ecf5245fc26cd16373671c373c1fb00e14
+  tag: v0.4.0
+  digest: ""  # 固定制品时填入本版本发布摘要
 
 domainSuffix: k8s.example.com     # 发布域名后缀
+http:
+  mode: redirect  # redirect / proxy / disabled
+
 watchAllNamespaces: false         # 默认只监听下面列出的命名空间
 watchNamespaces: [frp-demo]        # 全局模式设为 true 并把本行改成 []
 
@@ -211,7 +215,7 @@ kubectl -n frp-demo get endpointslice -l kubernetes.io/service-name=my-app
 | Git 事件 | 输出 |
 |---|---|
 | 推送 `main` | `ghcr.io/hhqyb/frp-ingress-controller-public:sha-<完整提交 SHA>` |
-| 推送版本标签 `vX.Y.Z` 或 `vX.Y.Z-rc.N` | 同名标签，如 `ghcr.io/hhqyb/frp-ingress-controller-public:v0.3.0` |
+| 推送版本标签 `vX.Y.Z` 或 `vX.Y.Z-rc.N` | 同名标签，如 `ghcr.io/hhqyb/frp-ingress-controller-public:v0.4.0` |
 | 指向 `main` 的 PR | 只测试和构建，不推送镜像 |
 
 镜像同时支持 `linux/amd64` 与 `linux/arm64`，使用仓库自带的 `GITHUB_TOKEN`，不会自动更新任何部署。工作流摘要会记录镜像 digest，正式部署建议用它固定版本。发布新版本：

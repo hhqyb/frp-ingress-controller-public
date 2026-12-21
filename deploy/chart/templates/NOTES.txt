@@ -2,6 +2,10 @@ The chart renders but is not ready to serve until the steps in docs/DEPLOYMENT.m
 {{- if eq .Values.frp.mode "https" }}
 
 TLS mode: https
+HTTP mode: {{ .Values.http.mode }}
+{{- if ne .Values.http.mode "disabled" }}
+  Check vhostHTTPPort on frps and verify [{{ .Values.frp.proxyName }}-http] start proxy success.
+{{- end }}
   frpc terminates TLS inside the pod with the Secret
   {{ .Release.Namespace }}/{{ .Values.certificate.secretName }}.
 {{- if .Values.certificate.certManager.enabled }}

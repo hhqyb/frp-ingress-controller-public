@@ -17,6 +17,9 @@ example.com/frp-ingress-controller
 {{- end -}}
 
 {{- define "frp-ingress.deploymentConfigChecks" -}}
+{{- if not (has .Values.http.mode (list "disabled" "redirect" "proxy")) -}}
+{{- fail "http.mode must be disabled, redirect or proxy" -}}
+{{- end -}}
 {{- $suffix := required "domainSuffix is required, for example k8s.example.com" .Values.domainSuffix -}}
 {{- if not (regexMatch `^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$` $suffix) -}}
 {{- fail "domainSuffix must be a lowercase DNS suffix without a wildcard" -}}
@@ -110,6 +113,15 @@ type = "https2http"
 localAddr = "127.0.0.1:8080"
 crtPath = "/etc/frp/tls/tls.crt"
 keyPath = "/etc/frp/tls/tls.key"
+{{- if ne .Values.http.mode "disabled" }}
+
+[[proxies]]
+name = {{ printf "%s-http" .Values.frp.proxyName | toJson }}
+type = "http"
+customDomains = ["*.{{ .Values.domainSuffix }}"]
+localIP = "127.0.0.1"
+localPort = 8082
+{{- end }}
 {{- else }}
 
 [[proxies]]

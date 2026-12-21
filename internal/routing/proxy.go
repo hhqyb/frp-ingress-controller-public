@@ -62,7 +62,21 @@ func NewProxy(logger *slog.Logger) *Proxy {
 
 func (p *Proxy) Update(table *Table) { p.table.Store(table) }
 
+// PlainHTTP is used only on the separate loopback listener for frps HTTP.
+// Never infer the listener from client-supplied forwarding headers.
+func (p *Proxy) PlainHTTP(redirect bool) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		r.Header.Set("X-Forwarded-Proto", "http")
+		r.Header.Del("X-Forwarded-For")
+		p.serve(w, r, redirect)
+	})
+}
+
 func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	p.serve(w, r, false)
+}
+
+func (p *Proxy) serve(w http.ResponseWriter, r *http.Request, redirect bool) {
 	// This is an origin reverse proxy, not a forward proxy or a TCP relay.
 	if r.Method == http.MethodConnect || r.URL.IsAbs() || !validPath(r.URL.Path) {
 		http.Error(w, "Bad request", http.StatusBadRequest)
@@ -78,9 +92,15 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Routes not ready", http.StatusServiceUnavailable)
 		return
 	}
-	route, ok := table.match(hostFromAuthority(r.Host), r.URL.Path)
+	host := hostFromAuthority(r.Host)
+	route, ok := table.match(host, r.URL.Path)
 	if !ok {
 		http.NotFound(w, r)
+		return
+	}
+	if redirect {
+		w.Header().Set("Location", "https://"+host+r.URL.RequestURI())
+		w.WriteHeader(http.StatusPermanentRedirect)
 		return
 	}
 	if route.backend == "" {

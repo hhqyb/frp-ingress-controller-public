@@ -3,12 +3,14 @@
 # /etc/frp/frp-token; create it with: umask 077; openssl rand -hex 32 > /etc/frp/frp-token
 # and put the same value in the cluster Secret used by frp.existingSecret.
 
-# Clients and the HTTPS entry. Open these two ports in the firewall.
+# Allow 7000 from clients; allow 443 and, when enabled, 80 from visitors.
 bindAddr = "0.0.0.0"
 bindPort = 7000
 # Public HTTPS entry. frps routes by the TLS server name and forwards the
 # encrypted stream, so no certificate is configured here.
 vhostHTTPSPort = 443
+# Required for http.mode=redirect (default) or proxy. Allow TCP 80 as well.
+vhostHTTPPort = 80
 
 # Every client must present the token.
 auth.method = "token"
