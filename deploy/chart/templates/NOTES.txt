@@ -1,3 +1,7 @@
+{{- if eq (include "frp-ingress.manager" .) "true" }}
+Manager installed. No tunnel until you apply a FrpGateway. See docs/CONFIGURATION.md.
+kubectl -n {{ .Release.Namespace }} get frpgateway
+{{ end }}
 {{- range (include "frp-ingress.gateways" . | fromJsonArray) }}
 {{ with .GatewayName }}Gateway: {{ . }}{{ end }}
 The chart renders but is not ready to serve until the steps in docs/DEPLOYMENT.md are complete.

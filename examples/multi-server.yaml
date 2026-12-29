@@ -1,0 +1,29 @@
+apiVersion: networking.frp.io/v1alpha1
+kind: FrpGateway
+metadata:
+  name: east
+  namespace: frp-system
+spec:
+  server:
+    address: frps.example.com
+    port: 7000
+    tokenSecret: frp-ingress-auth
+    tls: {caSecretName: frp-ca}
+  domains: [example.com]
+  http: {mode: redirect}
+  certificate: {clusterIssuer: letsencrypt-dnspod}
+---
+apiVersion: networking.frp.io/v1alpha1
+kind: FrpGateway
+metadata:
+  name: west
+  namespace: frp-system
+spec:
+  server:
+    address: frps.example.net
+    port: 7000
+    tokenSecret: west-auth
+    tls: {caSecretName: west-ca}
+  domains: [example.net]
+  http: {mode: redirect}
+  certificate: {clusterIssuer: letsencrypt-dnspod}

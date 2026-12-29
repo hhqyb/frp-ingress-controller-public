@@ -54,7 +54,11 @@ subjects:
     name: {{ include "frp-ingress.fullname" . }}
     namespace: {{ .Release.Namespace }}
 {{- end }}
-{{- range .Values.watchNamespaces }}
+{{- $scope := .Values.watchNamespaces }}
+{{- if and (eq (include "frp-ingress.manager" .) "true") (not .Values.watchAllNamespaces) (not $scope) }}
+{{- $scope = list .Release.Namespace }}
+{{- end }}
+{{- range $scope }}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding

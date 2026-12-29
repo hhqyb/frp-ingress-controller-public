@@ -3,7 +3,9 @@
 {{- $v := .Values -}}
 {{- $result := list -}}
 {{- if not (kindIs "slice" $v.gateways) -}}{{ fail "gateways must be a list" }}{{- end -}}
-{{- if not $v.gateways -}}
+{{- if eq (include "frp-ingress.manager" .) "true" -}}
+  {{- if or $v.offlineController.existingClaim (ne $v.frp.mode "https") -}}{{ fail "manager requires an image and HTTPS mode" }}{{- end -}}
+{{- else if not $v.gateways -}}
   {{- $result = list (dict "Values" $v "Release" .Release) -}}
 {{- else -}}
   {{- if or $v.domainSuffix $v.frp.serverAddr -}}{{ fail "remove top-level domainSuffix and frp.serverAddr when using gateways" }}{{- end -}}

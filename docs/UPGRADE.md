@@ -78,4 +78,4 @@ helm rollback "$REL" 5 -n "$NS" --wait --timeout 5m
 
 ## 想增加第二个域名？
 
-先完成上面的单入口升级。再看[多网关部署案例](DEPLOYMENT.md#56-多网关一次安装发布两组域名)和[双网关配置示例](../examples/gateways.yaml)。迁移时把原入口也写进 `gateways`，移除顶层 `domainSuffix` 和 `frp.serverAddr`。先准备各自的 Secret，在维护窗口释放旧代理的通配域名，再让新网关接管。不要同时注册同一个通配域名。
+先完成上面的单入口升级。再看旧版 [双网关配置示例](../examples/gateways.yaml)。迁移时把原入口也写进 `gateways`，移除顶层 `domainSuffix` 和 `frp.serverAddr`。先准备各自的 Secret，在维护窗口释放旧代理的通配域名，再让新网关接管。不要同时注册同一个通配域名。

@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"frp-ingress-controller/internal/controller"
+	"frp-ingress-controller/internal/gateway"
 	"frp-ingress-controller/internal/routing"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/validation"
@@ -71,6 +72,9 @@ func parseSettings(class, suffix, namespaceList, watchAll string) (settings, err
 }
 
 func run(parent context.Context, logger *slog.Logger) error {
+	if os.Getenv("FRP_MANAGER") == "true" {
+		return gateway.Run(parent, logger)
+	}
 	cfg, err := parseSettings(os.Getenv("INGRESS_CLASS"), os.Getenv("DOMAIN_SUFFIX"), os.Getenv("WATCH_NAMESPACES"), os.Getenv("WATCH_ALL_NAMESPACES"))
 	if err != nil {
 		return err
@@ -99,8 +103,8 @@ func run(parent context.Context, logger *slog.Logger) error {
 	health := http.NewServeMux()
 	health.HandleFunc("GET /livez", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
 	health.HandleFunc("GET /readyz", func(w http.ResponseWriter, _ *http.Request) {
-		if !c.Ready() {
-			http.Error(w, "Kubernetes routes not ready", http.StatusServiceUnavailable)
+		if !c.Ready() || !gateway.Registered(os.Getenv("FRP_PROXY"), os.Getenv("HTTP_MODE")) {
+			http.Error(w, "Kubernetes routes or FRP registration not ready", http.StatusServiceUnavailable)
 			return
 		}
 		w.WriteHeader(http.StatusOK)

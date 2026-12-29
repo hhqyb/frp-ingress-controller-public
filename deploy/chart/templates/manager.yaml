@@ -1,0 +1,86 @@
+{{- if eq (include "frp-ingress.manager" .) "true" }}
+{{- $name := printf "%s-manager" .Release.Name }}
+{{- if and .Values.watchAllNamespaces .Values.watchNamespaces }}{{ fail "choose only one namespace scope" }}{{ end }}
+{{- $scope := default (list .Release.Namespace) .Values.watchNamespaces }}
+{{- $v := deepCopy .Values }}
+{{- $_ := set $v "domainSuffix" "worker.invalid" }}
+{{- $_ := set $v.frp "serverAddr" "worker.invalid" }}
+{{- $_ := set $v.frp.tls "caSecretName" "optional-ca" }}
+{{- $worker := dict "Values" $v "Release" .Release "GatewayFullname" "worker" }}
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: {{ $name }}, namespace: {{ .Release.Namespace }}}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: {{ $name }}, namespace: {{ .Release.Namespace }}}
+rules:
+  - apiGroups: [networking.frp.io]
+    resources: [frpgateways]
+    verbs: [list]
+  - apiGroups: [networking.frp.io]
+    resources: [frpgateways/status]
+    verbs: [update]
+  - apiGroups: [apps]
+    resources: [deployments]
+    verbs: [list, get, create, update, delete]
+  - apiGroups: [""]
+    resources: [configmaps]
+    verbs: [list, get, create, update, delete]
+  - apiGroups: [cert-manager.io]
+    resources: [certificates]
+    verbs: [list, get, create, update, delete]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: {{ $name }}, namespace: {{ .Release.Namespace }}}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: {{ $name }}}
+subjects:
+  - {kind: ServiceAccount, name: {{ $name }}, namespace: {{ .Release.Namespace }}}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata: {name: {{ $name }}-runner, namespace: {{ .Release.Namespace }}}
+data:
+  run-frpc.sh: |
+    {{- include "frp-ingress.frpcRunner" . | nindent 4 }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: {{ $name }}, namespace: {{ .Release.Namespace }}}
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector:
+    matchLabels: {frp-manager: {{ $name }}}
+  template:
+    metadata:
+      labels: {frp-manager: {{ $name }}}
+    spec:
+      serviceAccountName: {{ $name }}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        seccompProfile: {type: RuntimeDefault}
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets: {{ toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: manager
+          image: {{ include "frp-ingress.controllerImage" . | quote }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          readinessProbe:
+            httpGet: {path: /readyz, port: 8081}
+          resources: {{ toYaml .Values.resources.controller | nindent 12 }}
+          env:
+            - {name: FRP_MANAGER, value: "true"}
+            - {name: NAMESPACE, value: {{ .Release.Namespace | quote }}}
+            - {name: SCOPE, value: {{ ternary "*" (join "," $scope) .Values.watchAllNamespaces | quote }}}
+            - {name: RUNNER, value: {{ printf "%s-runner" $name | quote }}}
+            - name: WORKER
+              value: {{ include "frp-ingress.worker" $worker | fromYaml | mustToJson | quote }}
+{{- end }}

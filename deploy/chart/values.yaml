@@ -1,8 +1,8 @@
 # Controller image. Set repository to the registry and repository you build and
 # push the controller to, for example ghcr.io/<owner>/frp-ingress-controller.
 image:
-  repository: ""
-  tag: "v0.4.0"
+  repository: ghcr.io/hhqyb/frp-ingress-controller-public
+  tag: "v0.6.0"
   # Optional: a full sha256 digest. When specified, overrides tag.
   digest: ""
   pullPolicy: IfNotPresent

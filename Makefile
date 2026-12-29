@@ -1,4 +1,4 @@
-VERSION ?= v0.4.0
+VERSION ?= v0.6.0
 IMAGE ?= frp-ingress-controller:$(VERSION)
 PLATFORMS ?= linux/amd64,linux/arm64
 GOPROXY ?= https://proxy.golang.org,direct
@@ -17,6 +17,7 @@ test-integration:
 
 lint:
 	go vet ./...
+	helm lint ./deploy/chart
 	helm lint ./deploy/chart $(LINT_VALUES)
 	helm lint ./deploy/chart -f examples/gateways.yaml
 	helm lint ./deploy/chart $(LINT_VALUES) --set certificate.certManager.enabled=true \

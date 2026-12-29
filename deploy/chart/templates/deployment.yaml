@@ -1,6 +1,9 @@
 {{- range (include "frp-ingress.gateways" . | fromJsonArray) }}
 ---
 {{ include "frp-ingress.deploymentConfigChecks" . -}}
+{{ include "frp-ingress.worker" . }}
+{{ end }}
+{{- define "frp-ingress.worker" -}}
 apiVersion: apps/v1
 kind: Deployment
 metadata:

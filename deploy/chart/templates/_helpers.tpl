@@ -1,3 +1,7 @@
+{{- define "frp-ingress.manager" -}}
+{{- not (or .Values.domainSuffix .Values.gateways .Values.frp.serverAddr) -}}
+{{- end -}}
+
 {{- define "frp-ingress.fullname" -}}
 {{- default .Release.Name .GatewayFullname -}}
 {{- end -}}
