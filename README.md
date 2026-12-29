@@ -4,7 +4,7 @@ FRP Ingress Controller 把**没有公网入口的 Kubernetes 集群里的 Web �
 
 典型用法：发布家庭或内网集群里的站点和应用；让前端和 API 共用一个域名；提供 HTTPS 和 WebSocket 入口。不适用于直接暴露数据库、SSH 等非 HTTP 协议。
 
-**v0.5.0 多网关（Chart）**：一次安装可管理多个域名后缀，同一 VPS 或多台 VPS 均可。每个入口独立运行一个控制器和 frpc，分别配置 Token、证书和 HTTP 模式。已有单入口保留原写法。参见[多网关部署](docs/DEPLOYMENT.md#59-多网关一次安装发布两组域名)和[双入口 values](examples/gateways.yaml)。以下单入口示例仍使用已发布的 v0.4.0 控制器镜像。
+**v0.5.0 多网关（Chart）**：一次安装可管理多个域名后缀，同一 VPS 或多台 VPS 均可。每个入口独立运行一个控制器和 frpc，分别配置 Token、证书和 HTTP 模式。已有单入口保留原写法。参见[多网关部署](docs/DEPLOYMENT.md#56-多网关一次安装发布两组域名)和[双入口 values](examples/gateways.yaml)。以下单入口示例仍使用已发布的 v0.4.0 控制器镜像。
 
 ## 1. 工作原理
 
@@ -38,7 +38,7 @@ FRP Ingress Controller 把**没有公网入口的 Kubernetes 集群里的 Web �
 - 通配证书只覆盖一级子域名：`blog.k8s.example.com` 可以，`a.blog.k8s.example.com` 不行。控制器本身不限制层级，证书决定层级。
 - 控制器不路由后缀本身：`domainSuffix` 是 `k8s.example.com` 时，Host 为 `k8s.example.com` 的请求返回 `404`。
 - `https` 模式下后端拿不到访客的真实 IP，`X-Forwarded-For` 是隧道内部地址。
-- `http.mode` 默认为 `redirect`：匹配路由的 HTTP 请求以 308 跳转至 HTTPS。`proxy` 允许明文代理，`disabled` 只注册 HTTPS。前两种需要 frps 监听 `vhostHTTPPort = 80`。详见部署教程第 5.8 节。
+- `http.mode` 默认为 `redirect`：匹配路由的 HTTP 请求以 308 跳转至 HTTPS。`proxy` 允许明文代理，`disabled` 只注册 HTTPS。前两种需要 frps 监听 `vhostHTTPPort = 80`。详见部署教程第 5.5 节。
 
 ## 2. 快速开始
 
@@ -85,7 +85,7 @@ kubectl apply -f examples/mysite-tutorial.yaml
 
 ## 3. 使用用例
 
-刚接触 Kubernetes？先按[第一个站点](docs/DEPLOYMENT.md#51-发布第一个站点)跑通，再试[接入已有 Gitea](docs/DEPLOYMENT.md#55-真实案例把已有的-gitea-接进来)或[为新命名空间发布站点](docs/DEPLOYMENT.md#56-实操给新命名空间发布一个站点)。下面的示例以 `frp-demo` 和 `k8s.example.com` 为例，换成你的命名空间和域名即可。
+刚接触 Kubernetes？先按[第一个站点](docs/DEPLOYMENT.md#4-发布第一个站点管理机)跑通，再试[接入已有 Gitea](docs/DEPLOYMENT.md#52-真实案例把已有的-gitea-接进来)或[为新命名空间发布站点](docs/DEPLOYMENT.md#53-在新命名空间发布第二个网站)。下面的示例以 `frp-demo` 和 `k8s.example.com` 为例，换成你的命名空间和域名即可。
 
 ### 用例 A：给已有服务加一个 HTTPS 域名
 
