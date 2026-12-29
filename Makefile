@@ -1,4 +1,4 @@
-VERSION ?= v0.6.0
+VERSION ?= v0.6.1
 IMAGE ?= frp-ingress-controller:$(VERSION)
 PLATFORMS ?= linux/amd64,linux/arm64
 GOPROXY ?= https://proxy.golang.org,direct

@@ -123,6 +123,62 @@ func TestLifecycle(t *testing.T) {
 		t.Fatal(msg)
 	}
 }
+func TestServerTLSVerify(t *testing.T) {
+	base := func() *Spec {
+		s := &Spec{Domains: []string{"example.com"}, Certificate: struct{ ClusterIssuer, SecretName string }{SecretName: "web"}, HTTP: struct{ Mode string }{Mode: "disabled"}}
+		s.Server.Address = "frps.example.com"
+		s.Server.TokenSecret = "auth"
+		return s
+	}
+	s := base()
+	if err := s.validate("*"); err != nil {
+		t.Fatal(err)
+	}
+	cfg := s.config("demo", "example.com")
+	if !strings.Contains(cfg, "transport.tls.useSystemCa = true") || !strings.Contains(cfg, "transport.tls.serverName = \"frps.example.com\"") {
+		t.Fatalf("default verification not enabled: %s", cfg)
+	}
+	no := false
+	s.Server.TLS.Verify = &no
+	if err := s.validate("*"); err != nil {
+		t.Fatal(err)
+	}
+	cfg = s.config("demo", "example.com")
+	if !strings.Contains(cfg, "transport.tls.useSystemCa = false") || strings.Contains(cfg, "trustedCaFile") || !strings.Contains(cfg, "transport.tls.enable = true") {
+		t.Fatalf("verify=false config unexpected: %s", cfg)
+	}
+	if bin := os.Getenv("FRP_TEST_BIN_DIR"); bin != "" {
+		dir := t.TempDir()
+		path := filepath.Join(dir, "frpc.toml")
+		cfg = strings.ReplaceAll(cfg, "/etc/frp/auth/token", filepath.Join(dir, "token"))
+		if err := os.WriteFile(filepath.Join(dir, "token"), []byte("test"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(cfg), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if out, e := exec.Command(filepath.Join(bin, "frpc"), "verify", "-c", path).CombinedOutput(); e != nil {
+			t.Fatalf("verify=false config: %s", out)
+		}
+	}
+	if verifyEnabled(nil) != true || verifyEnabled(&no) {
+		t.Fatal("verify default mismatch")
+	}
+	s.Server.TLS.CASecretName = "ca"
+	if err := s.validate("*"); err == nil {
+		t.Fatal("accepted caSecretName with verify=false")
+	}
+	yes := true
+	s.Server.TLS.Verify = &yes
+	if err := s.validate("*"); err != nil {
+		t.Fatal(err)
+	}
+	cfg = s.config("demo", "example.com")
+	if !strings.Contains(cfg, "transport.tls.useSystemCa = true") || !strings.Contains(cfg, "trustedCaFile = \"/etc/frp/ca/ca.crt\"") {
+		t.Fatalf("verify=true CA config unexpected: %s", cfg)
+	}
+}
+
 func TestConfig(t *testing.T) {
 	for _, mode := range []string{"redirect", "proxy", "disabled"} {
 		var s Spec

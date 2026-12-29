@@ -40,6 +40,7 @@ spec:
                     tls:
                       type: object
                       properties:
+                        verify: {type: boolean}
                         serverName: {type: string}
                         caSecretName: {type: string}
                 domains:

@@ -4,7 +4,7 @@ FRP Ingress Controller 把**没有公网入口的 Kubernetes 集群里的 Web �
 
 典型用法：发布家庭或内网集群里的站点和应用；让前端和 API 共用一个域名；提供 HTTPS 和 WebSocket 入口。不适用于直接暴露数据库、SSH 等非 HTTP 协议。
 
-**v0.6.0**：Helm 装管理器，FrpGateway 配服务器和域名，Ingress 发布网站。使用配套的 v0.6.0 镜像，不要用旧镜像启动管理器。
+**v0.6.1**：Helm 装管理器，FrpGateway 配服务器和域名，Ingress 发布网站。使用配套的 v0.6.1 镜像，不要用旧镜像启动管理器。
 
 ## 从这里开始
 

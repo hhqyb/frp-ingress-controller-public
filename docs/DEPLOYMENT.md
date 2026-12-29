@@ -1,11 +1,11 @@
-# 部署、升级、卸载 · v0.6.0
+# 部署、升级、卸载 · v0.6.1
 
 在新版源码根目录执行，先用 `kubectl config current-context` 确认集群。需要 Kubernetes 1.24+、Helm 3/4 和 kubectl。
 
-使用与 Chart 配套的 `v0.6.0` 镜像。旧镜像不能运行管理器。首次使用时先下载对应版本：
+使用与 Chart 配套的 `v0.6.1` 镜像。旧镜像不能运行管理器。首次使用时先下载对应版本：
 
 ```bash
-git clone --depth 1 --branch v0.6.0 https://github.com/hhqyb/frp-ingress-controller-public.git
+git clone --depth 1 --branch v0.6.1 https://github.com/hhqyb/frp-ingress-controller-public.git
 cd frp-ingress-controller-public
 ```
 

@@ -22,7 +22,10 @@ type Spec struct {
 	Server struct {
 		Address, TokenSecret string
 		Port                 int
-		TLS                  struct{ ServerName, CASecretName string }
+		TLS                  struct {
+			Verify                   *bool
+			ServerName, CASecretName string
+		}
 	}
 	Domains            []string
 	HTTP               struct{ Mode string }
@@ -30,6 +33,9 @@ type Spec struct {
 	WatchAllNamespaces bool
 	WatchNamespaces    []string
 }
+
+// verify defaults to true so omitting tls keeps certificate verification.
+func verifyEnabled(v *bool) bool { return v == nil || *v }
 
 func (s *Spec) validate(scope string) error {
 	v := &s.Server
@@ -41,6 +47,9 @@ func (s *Spec) validate(scope string) error {
 	}
 	if v.TLS.ServerName == "" {
 		v.TLS.ServerName = v.Address
+	}
+	if !verifyEnabled(v.TLS.Verify) && v.TLS.CASecretName != "" {
+		return fmt.Errorf("caSecretName requires server.tls.verify=true")
 	}
 	for _, host := range []string{v.Address, v.TLS.ServerName} {
 		if net.ParseIP(host) == nil && len(validation.IsDNS1123Subdomain(host)) > 0 {
@@ -106,12 +115,12 @@ auth.additionalScopes = ["HeartBeats", "NewWorkConns"]
 auth.tokenSource.type = "file"
 auth.tokenSource.file.path = "/etc/frp/auth/token"
 transport.tls.enable = true
-transport.tls.useSystemCa = true
+transport.tls.useSystemCa = %t
 transport.tls.serverName = %q
 webServer.addr = "127.0.0.1"
 webServer.port = 7400
-`, v.Address, v.Port, name, v.TLS.ServerName)
-	if v.TLS.CASecretName != "" {
+`, v.Address, v.Port, name, verifyEnabled(v.TLS.Verify), v.TLS.ServerName)
+	if verifyEnabled(v.TLS.Verify) && v.TLS.CASecretName != "" {
 		cfg += "transport.tls.trustedCaFile = \"/etc/frp/ca/ca.crt\"\n"
 	}
 	cfg += fmt.Sprintf(`[[proxies]]
@@ -145,6 +154,9 @@ func (m *manager) worker(s Spec, name, domain, cert, cfg string) *apps.Deploymen
 	d.Spec.Template.Annotations["checksum/frpc"] = fmt.Sprintf("%x", sha256.Sum256([]byte(cfg)))
 	p := &d.Spec.Template.Spec
 	ca := s.Server.TLS.CASecretName
+	if !verifyEnabled(s.Server.TLS.Verify) {
+		ca = ""
+	}
 	for i := range p.Volumes {
 		v := &p.Volumes[i]
 		switch v.Name {

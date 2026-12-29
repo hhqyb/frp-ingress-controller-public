@@ -52,7 +52,7 @@ mkdir -p "$HOME/frp-config/vps01" "$HOME/frp-config/vps02"
 
 ## 3. 导入控制 CA（按实际情况选一种）
 
-新网关始终校验 frps 身份。若还在使用 frps 临时生成的证书，先按[控制通道教程](../FRP-7000-TLS.md)配好可信证书。
+默认校验 frps 身份（`verify` 不填等于 `true`）。已有可信控制证书时，按下面选择对应方式；若使用 FRP 默认临时证书且暂不校验证书，见本节末尾的 `verify: false`。
 
 **两台使用不同私有 CA**：把各自的 `ca.crt` 公钥证书放入对应目录。不要复制 CA 私钥或 frps 私钥。只有一台时只执行第一条。
 
@@ -76,6 +76,26 @@ server:
     caSecretName: vps01-ca
     serverName: frps.example.com
 ```
+
+### 不校验证书（`verify: false`，兼容旧 frps）
+
+如果暂时无法部署可信控制证书，可以在网关的 `server.tls` 中关闭服务端身份校验。**TLS 传输加密和 Token 认证仍然开启**，只是不再确认连接的证书是否可信。这是兼容选项，不是必需的。
+
+```yaml
+server:
+  address: frps.example.com
+  port: 7000
+  tokenSecret: vps01-token
+  tls:
+    verify: false
+```
+
+- 不要同时填写 `caSecretName`，否则配置校验失败并提示错误。
+- `serverName` 可省略，默认使用 `server.address`。
+- 每台需要关闭校验的服务器分别填写；其他网关不受影响。
+- 适用于已有 frps 使用临时自签证书或私有 CA 的旧环境，正式环境仍建议配置可信控制证书与 [FRP 7000 教程](../FRP-7000-TLS.md)。
+
+升级自 v0.6.0 时需先更新 CRD：`kubectl apply --server-side -f deploy/chart/crds/`。
 
 ## 4. 检查名称和键，不显示凭据内容
 

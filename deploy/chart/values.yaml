@@ -2,7 +2,7 @@
 # push the controller to, for example ghcr.io/<owner>/frp-ingress-controller.
 image:
   repository: ghcr.io/hhqyb/frp-ingress-controller-public
-  tag: "v0.6.0"
+  tag: "v0.6.1"
   # Optional: a full sha256 digest. When specified, overrides tag.
   digest: ""
   pullPolicy: IfNotPresent
