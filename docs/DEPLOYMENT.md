@@ -40,8 +40,8 @@ kubectl -n frp-system get frpgateway,deploy
 
 ```bash
 kubectl -n frp-system get frpgateway
-# 示例：仅在确认要撤掉 east 时执行；其他网关逐个处理
-kubectl -n frp-system delete frpgateway east --cascade=foreground
+# 示例：仅在确认要撤掉 vps01 时执行；其他网关逐个处理
+kubectl -n frp-system delete frpgateway vps01 --cascade=foreground
 kubectl -n frp-system get frpgateway,deploy
 ```
 

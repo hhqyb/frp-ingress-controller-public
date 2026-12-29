@@ -26,4 +26,4 @@ helm upgrade frp-ingress ./deploy/chart -n frp-system --reuse-values \
 
 ## 单个网关缩小范围
 
-不填时继承上述授权。只想让 east 接入 Gitea，就在它的 `spec` 下添加 `watchNamespaces: [gitea]`，再执行 `kubectl apply -f gateway.yaml`。不要同时填 `watchAllNamespaces: true` 和非空列表。检查 `kubectl -n frp-system get frpgw`。
+不填时继承上述授权。只想让 vps01 接入 Gitea，就在它的 `spec` 下添加 `watchNamespaces: [gitea]`，再执行 `kubectl apply -f ~/frp-config/vps01/gateway.yaml`。不要同时填 `watchAllNamespaces: true` 和非空列表。检查 `kubectl -n frp-system get frpgw`。

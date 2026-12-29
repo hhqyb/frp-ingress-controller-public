@@ -1,36 +1,110 @@
-# 每台 VPS 导入一次凭据
+# 一台或多台 VPS：导入 Token 和控制 CA
 
-管理机使用 Bash。第一台设 `VPS_HOST=admin@203.0.113.10`（换成实际登录地址），第二台改地址，并把下文 `frp-ingress-auth` 和 `frp-ca` 分别换成 `west-auth` 和 `west-ca`。已有同名正确 Secret 就跳过。
+**Token 按服务器分，控制 CA 按签发机构分，网站证书按域名分。** 只有一台 VPS 就只做 `vps01`；已配好第一台、现在加第二台，只做 `vps02`。同一台 VPS 新增域名，不用再导入 Token。
 
-**Token 只选一种导入方式。** 新装或已有 Token 文件时，在管理机执行下面命令。已有服务器把路径改为 VPS 上实际的 Token 文件路径。需有读取权限；不会把 Token 打印出来。
+| 用途 | VPS 01 | VPS 02 | 在网关中填哪里 |
+|---|---|---|---|
+| frps 控制地址 | `frps.example.com` | `frps.example.net` | `spec.server.address` |
+| 登录 frps 的 Token | `vps01-token` | `vps02-token` | `spec.server.tokenSecret` |
+| 校验 frps 的 CA 公钥证书 | `vps01-ca` | `vps02-ca` | `spec.server.tls.caSecretName` |
+| 网站域名后缀 | `example.com` | `example.net` | `spec.domains` |
+| 自备网站证书（可选） | `example-com-tls` | `example-net-tls` | `spec.certificate.secretName` |
+
+表中 Secret 列填的是 **Kubernetes 资源名称**，不是 Token 明文或文件路径。名称是约定，不要求改名。原来用 `east`、`west` 的网关，保留原 `metadata.name` 和已有 Secret 引用，避免新旧入口抢同一域名。
+
+## 1. 准备目录（管理机）
+
+先[安装管理器](../DEPLOYMENT.md)，再在能操作集群的电脑上打开 Bash。以下命令从仓库根目录执行，实际配置放在仓库外。先确认集群和命名空间正确。
+
+```bash
+kubectl config current-context
+kubectl -n frp-system get secrets
+mkdir -p "$HOME/frp-config/vps01" "$HOME/frp-config/vps02"
+```
+
+## 2. 输入 Token（推荐）
+
+每台填这台 frps 正在使用的 Token，不含引号。输入不回显。以下命令只创建，不覆盖已有 Secret。已存在且正确就跳过；需要从文件读取可改用文末的 SSH 方式，**两种方式不要重复做**。
+
+### VPS 01：单台服务器只执行这一段
 
 ```bash
 (
   set -eo pipefail
-  TOKEN=$(ssh -T "$VPS_HOST" 'sudo -n cat /etc/frp/frp-token')
-  test -n "$TOKEN"
-  printf '%s' "$TOKEN" | kubectl -n frp-system create secret generic frp-ingress-auth --from-file=token=/dev/stdin
+  read -rs -p '输入 VPS 01 的 Token: ' TOKEN; echo
+  test -n "$TOKEN" || { echo '未输入，已取消'; exit 1; }
+  printf '%s' "$TOKEN" | kubectl -n frp-system create secret generic vps01-token --from-file=token=/dev/stdin
 )
 ```
 
-**已有 frps 把 Token 写在 `auth.token` 里，或 SSH 不能免交互执行 sudo？** 不用改服务端，改用下面的 Bash 命令，粘贴原 Token 的值（不含引号）并回车，输入不会回显：
+### VPS 02：第二台单独执行
 
 ```bash
-read -rs -p '输入已有 frps Token: ' TOKEN; echo
-if [ -n "$TOKEN" ]; then
-  printf '%s' "$TOKEN" | kubectl -n frp-system create secret generic frp-ingress-auth --from-file=token=/dev/stdin
-fi
-unset TOKEN
+(
+  set -eo pipefail
+  read -rs -p '输入 VPS 02 的 Token: ' TOKEN; echo
+  test -n "$TOKEN" || { echo '未输入，已取消'; exit 1; }
+  printf '%s' "$TOKEN" | kubectl -n frp-system create secret generic vps02-token --from-file=token=/dev/stdin
+)
 ```
 
-两种方式都应看到 `secret/frp-ingress-auth created`。不要将 Token 写入 values 或上传到 Git。
+每份 Secret 内部的键都叫 `token`，不同的是 Secret 名。不要把 Token 写进网关 YAML、命令参数或 Git。
 
-## 控制证书
+## 3. 导入控制 CA（按实际情况选一种）
 
-网关始终校验 frps 身份。若使用私有 CA，按[控制证书教程](../FRP-7000-TLS.md)为服务端签发证书，把 CA 公钥证书复制到管理机，执行：
+新网关始终校验 frps 身份。若还在使用 frps 临时生成的证书，先按[控制通道教程](../FRP-7000-TLS.md)配好可信证书。
+
+**两台使用不同私有 CA**：把各自的 `ca.crt` 公钥证书放入对应目录。不要复制 CA 私钥或 frps 私钥。只有一台时只执行第一条。
 
 ```bash
-kubectl -n frp-system create secret generic frp-ca --from-file=ca.crt=./ca.crt
+kubectl -n frp-system create secret generic vps01-ca --from-file=ca.crt="$HOME/frp-config/vps01/ca.crt"
+kubectl -n frp-system create secret generic vps02-ca --from-file=ca.crt="$HOME/frp-config/vps02/ca.crt"
 ```
 
-`server.address` 默认也是校验名。拨号用 IP 时在 `server.tls` 下另加 `serverName`，填证书 SAN 中的 DNS 名。使用系统信任的证书且名称匹配时，删掉示例中的 `tls` 行即可。不要上传 CA 私钥。
+**两台共用同一私有 CA**：只创建 `vps01-ca`，两份网关的 `caSecretName` 都写 `vps01-ca`。Token 仍按服务器填写。
+
+**使用系统信任的公信 CA**：对应服务器无需导入 CA，删掉该网关的 `caSecretName`。如果地址就是证书上的名称，可省略整段 `tls`。
+
+若连接地址是 IP，证书却签给 DNS 名，按下面写。`serverName` 要匹配控制证书的 SAN，不是网站通配域名。
+
+```yaml
+server:
+  address: 203.0.113.10
+  port: 7000
+  tokenSecret: vps01-token
+  tls:
+    caSecretName: vps01-ca
+    serverName: frps.example.com
+```
+
+## 4. 检查名称和键，不显示凭据内容
+
+```bash
+kubectl -n frp-system get secrets -o go-template='{{range .items}}{{.metadata.name}}{{"\t"}}{{range $key, $value := .data}}{{$key}}{{" "}}{{end}}{{"\n"}}{{end}}'
+```
+
+两台独立私有 CA 的示例输出（顺序不限）：
+
+```text
+vps01-token   token
+vps01-ca      ca.crt
+vps02-token   token
+vps02-ca      ca.crt
+```
+
+下一步：[配置网站证书](certificate.md)，再选[单台单域名](single-server.md)、[单台多域名](single-multi.md)或[多台多域名](multi-server.md)。
+
+## 可选：直接从 VPS 的 Token 文件导入
+
+这是第 2 步的替代方法。需要 SSH 登录、免交互 sudo 和正确的 Token 路径。把登录地址换成实际值，单台只运行第一条 `import_token` 调用。若凭据写在 `frps.toml` 中，请用第 2 步，不要读取整个配置文件作为 Token。
+
+```bash
+import_token() (
+  set -eo pipefail
+  TOKEN=$(ssh -T "$1" 'sudo -n cat /etc/frp/frp-token')
+  test -n "$TOKEN"
+  printf '%s' "$TOKEN" | kubectl -n frp-system create secret generic "$2" --from-file=token=/dev/stdin
+)
+import_token admin@203.0.113.10 vps01-token
+import_token admin@203.0.113.20 vps02-token
+```

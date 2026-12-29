@@ -1,0 +1,14 @@
+apiVersion: networking.frp.io/v1alpha1
+kind: FrpGateway
+metadata:
+  name: vps01
+  namespace: frp-system
+spec:
+  server:
+    address: frps.example.com
+    port: 7000
+    tokenSecret: vps01-token
+    tls: {caSecretName: vps01-ca}
+  domains: [example.com]
+  http: {mode: redirect}
+  certificate: {clusterIssuer: letsencrypt-dnspod}

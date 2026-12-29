@@ -23,6 +23,6 @@
 
 [第一个示例网站](usage/ingress.md)｜[已有 Gitea、新命名空间、前端和 API](usage/examples.md)｜[HTTP 三种模式](config/http.md)｜[排错](FAQ.md)
 
-修改同一份网关 YAML 后重新 `kubectl apply -f gateway.yaml`。管理器约每 10 秒检查一次。Ready 表示路由控制器就绪且所需 FRP 代理已注册，不保证 DNS、证书链和后端一定正常。
+修改同一份网关 YAML 后重新 `kubectl apply -f ~/frp-config/vps01/gateway.yaml`。管理器约每 10 秒检查一次。Ready 表示路由控制器就绪且所需 FRP 代理已注册，不保证 DNS、证书链和后端一定正常。
 
 **管理权限**：仅允许可信管理员写入 `frp-system` 的网关、Secret 及工作负载。管理器能在该命名空间创建 Deployment 并引用 Secret，不要与不受信任的业务共用。不同网关共享 IngressClass 和工作负载权限上限，不是租户隔离边界。
