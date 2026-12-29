@@ -1,3 +1,5 @@
+{{- range (include "frp-ingress.gateways" . | fromJsonArray) }}
+{{ with .GatewayName }}Gateway: {{ . }}{{ end }}
 The chart renders but is not ready to serve until the steps in docs/DEPLOYMENT.md are complete.
 {{- if eq .Values.frp.mode "https" }}
 
@@ -32,3 +34,4 @@ in any namespace. Only allow trusted users to publish hosts with this IngressCla
 {{- else }}
 in one of: {{ join ", " .Values.watchNamespaces }}.
 {{- end }}
+{{ end }}

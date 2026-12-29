@@ -18,7 +18,11 @@ ingressClass:
   name: frp
   create: true
 
-# Required. Every published host ends with this suffix: with k8s.example.com,
+# Optional: one independent HTTPS Deployment per gateway. See examples/gateways.yaml.
+# When set, leave domainSuffix and frp.serverAddr empty at the top level.
+gateways: []
+
+# Required in single-gateway mode. With k8s.example.com,
 # Ingress hosts look like blog.k8s.example.com. Lowercase, no wildcard.
 domainSuffix: ""
 # Required. Namespaces that already exist before installing the chart. Ingress
@@ -44,7 +48,7 @@ frp:
   # Public address of frps as seen from the cluster.
   serverAddr: ""
   serverPort: 7000
-  # Optional FRP user, for frps setups that use user prefixes or allowUsers.
+  # Optional FRP user. In multi-gateway mode proxyName is generated per gateway.
   user: ""
   proxyName: ingress
   # Secret in the release namespace.

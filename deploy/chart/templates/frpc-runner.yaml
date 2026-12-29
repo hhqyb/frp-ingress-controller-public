@@ -1,4 +1,6 @@
+{{- range (include "frp-ingress.gateways" . | fromJsonArray) }}
 {{- if eq .Values.frp.mode "https" }}
+---
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -10,3 +12,4 @@ data:
   run-frpc.sh: |
     {{- include "frp-ingress.frpcRunner" . | nindent 4 }}
 {{- end }}
+{{ end }}

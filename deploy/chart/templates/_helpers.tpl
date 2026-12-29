@@ -1,5 +1,5 @@
 {{- define "frp-ingress.fullname" -}}
-{{- printf "%s" .Release.Name -}}
+{{- default .Release.Name .GatewayFullname -}}
 {{- end -}}
 
 {{- define "frp-ingress.clustername" -}}
@@ -8,12 +8,15 @@
 
 {{- define "frp-ingress.labels" -}}
 app.kubernetes.io/name: frp-ingress-controller
-app.kubernetes.io/instance: {{ .Release.Name | quote }}
+app.kubernetes.io/instance: {{ default .Release.Name .GatewayFullname | quote }}
+{{- with .GatewayName }}
+frp-ingress-gateway: {{ . | quote }}
+{{- end }}
 {{- end -}}
 
 {{- /* Must stay identical to routing.ControllerName in internal/routing/routes.go. It is an identifier, not a network address. */ -}}
 {{- define "frp-ingress.controllerName" -}}
-example.com/frp-ingress-controller
+{{- default "example.com/frp-ingress-controller" .Values.ingressClass.controller -}}
 {{- end -}}
 
 {{- define "frp-ingress.deploymentConfigChecks" -}}

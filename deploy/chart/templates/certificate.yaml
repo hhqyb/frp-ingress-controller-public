@@ -1,4 +1,6 @@
+{{- range (include "frp-ingress.gateways" . | fromJsonArray) }}
 {{- if and (eq .Values.frp.mode "https") .Values.certificate.certManager.enabled }}
+---
 apiVersion: cert-manager.io/v1
 kind: Certificate
 metadata:
@@ -23,3 +25,4 @@ spec:
   issuerRef:
     {{- toYaml .Values.certificate.certManager.issuerRef | nindent 4 }}
 {{- end }}
+{{ end }}

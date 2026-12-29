@@ -4,6 +4,14 @@
 
 本文命令在能管理集群的电脑上执行，使用同一个 Bash 终端。入口是单副本，升级和回滚都会重建 Pod，请选可以短暂中断的时间。若之前安装的是离线 PVC、私有旧版或 STCP，请先看第 7 节。
 
+## 从 v0.4.0 切换至多网关（Chart 0.5.0）
+
+本次功能在 Chart 层实现，沿用 v0.4.0 控制器；若只升级 Chart、不启用多网关，保持 `gateways: []` 和原有配置即可。不要把 `gateways` 传给 0.4.0 Chart，旧版不会生成新入口。
+
+从单入口迁移时，先按下文备份并记录修订。用 [多入口示例](../examples/gateways.yaml) 整理完整的新 values：移除顶层 `domainSuffix`、`frp.serverAddr` 及不再共用的 TLS / 证书参数，逐项填写原域名、原 Token Secret、控制 CA、证书和 HTTP 模式。保持原来的类名与控制器标识、监听范围。使用 `helm upgrade` 和完整的 `-f` 文件，不用 `--reuse-values`。先在测试域名验证；不要让两份 Certificate 同时写入同一个 Secret。
+
+Deployment 从 `<release>` 改名为 `<release>-<网关名>`，并非零停机迁移。安排维护窗口：确认新证书可用，先将原 Deployment 缩容到 0，等待旧 Pod 退出释放域名，再升级并核对每个入口的代理注册与 HTTPS。若需回退，先将新网关缩容并等其退出，再按第 6 节回滚；若错误发生在创建新 Helm 修订之前，需手动恢复旧 Deployment 副本数。多个入口共享发布权限，不是租户隔离机制。
+
 ## 1. 确认升级目标，先记住怎么退回去
 
 ```bash

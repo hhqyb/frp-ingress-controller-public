@@ -73,7 +73,7 @@ export APP_NS=frp-demo                  # 业务所在命名空间
 拿到代码，之后都在这个目录里操作：
 
 ```bash
-git clone --branch v0.4.0 --depth 1 https://github.com/hhqyb/frp-ingress-controller-public.git
+git clone --branch v0.5.0 --depth 1 https://github.com/hhqyb/frp-ingress-controller-public.git
 cd frp-ingress-controller-public
 ```
 
@@ -484,6 +484,64 @@ curl -fsS --resolve "mysite.$DOMAIN_SUFFIX:443:$VPS_PUBLIC_IP" "https://mysite.$
 ```
 
 默认第一条应返回 `308`，`Location` 以 `https://mysite.` 开头，结尾是 `/?from=demo`；第二条显示页面。未匹配的域名或路径返回 404，不跳转。308 可能被浏览器缓存；切换模式请用 curl 复测。首次 HTTP 请求本身没有加密，登录、密码库和 API 应直接使用 HTTPS，WebSocket 用 `wss://`。`disabled` 不会关掉共享 VPS 的 80 端口。
+
+### 5.9 多网关：一次安装发布两组域名
+
+本节使用 **0.5.0 Chart**，不要使用旧的 0.4.0 Chart。先用 `helm show chart ./deploy/chart` 确认 `version: 0.5.0`。控制器本身继续使用 v0.4.0 的镜像：每个网关单独运行一个 Pod，内含 controller 和 frpc，不需要手动安装多份 Chart。它们共享 IngressClass、ServiceAccount 和监听范围，不共享 Pod 或证书挂载。
+
+**例子**：已有 `apps` 命名空间和提供 HTTP 的 `portal` Service（Service 端口 80）。要让 `portal.example.com`、`portal.example.net` 指向同一个应用。
+
+1. 复制 [examples/gateways.yaml](../examples/gateways.yaml) 为 `gateways.local.yaml`，替换两个后缀和服务器地址。不要再设置顶层 `domainSuffix` 或 `frp.serverAddr`。`name` 既用于生成 Deployment 名，也用于生成 FRP 代理名，避免重名。示例中的 `ingressClass.controller` 对应公开镜像，不能和另一种控制器标识混用。
+2. **同一台 VPS**：两项填相同的 `serverAddr`、端口、控制证书名称和 CA，`existingSecret` 也可以共用。**两台 VPS**：每项按各自的 frps 配置，两个域名分别解析到对应的公网 IP。只为满足当地接入要求的域名配置公网服务。
+3. 在 release 命名空间准备 Secret。以下假设使用两台 VPS，east 使用私有 CA，west 使用系统信任的证书。Token 文件从对应服务器安全取得。命名空间已存在就跳过创建。选择一个未被其他 Helm release 管理的类名，示例假定 `frp` 未被占用。
+
+```bash
+kubectl create namespace frp-system
+kubectl -n frp-system create secret generic east-auth --from-file=token=./east.token
+kubectl -n frp-system create secret generic west-auth --from-file=token=./west.token
+kubectl -n frp-system create secret generic east-control-ca --from-file=ca.crt=./east-ca.crt
+kubectl -n apps get svc portal
+kubectl get clusterissuer
+```
+
+4. 示例的 `certificate.issuerRef: dns-east` 表示用 **ClusterIssuer** `dns-east` 签发 `*.example.com`。两个域名可用同一个具备相应 DNS-01 权限的签发器，也可分别指定。自备证书时只保留 `certificate.secretName`，在 `frp-system` 事先创建对应 TLS Secret，且不要打开顶层自动签发。每个网关使用不同的证书 Secret。`http.mode` 各自可取 `redirect`、`proxy`、`disabled`。本模式不支持 STCP 或离线 PVC；不能配置重复或父子重叠的后缀。
+
+```bash
+helm template edge ./deploy/chart -n frp-system -f gateways.local.yaml | kubectl apply --dry-run=server -f -
+helm install edge ./deploy/chart -n frp-system -f gateways.local.yaml --wait --timeout 5m
+kubectl -n frp-system get deploy,certificate
+kubectl -n frp-system logs deploy/edge-east -c frpc --tail=20
+kubectl -n frp-system logs deploy/edge-west -c frpc --tail=20
+```
+
+5. 在同一个 Ingress 写两个 host。替换下面的示例域名后执行：
+
+```bash
+kubectl apply -f - <<'YAML'
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata: {name: portal-web, namespace: apps}
+spec:
+  ingressClassName: frp
+  rules:
+    - host: portal.example.com
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service: {name: portal, port: {number: 80}}
+    - host: portal.example.net
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service: {name: portal, port: {number: 80}}
+YAML
+```
+
+6. 分别请求两个域名，核对证书和应用正文。没有 DNS 时用第 4 节的 `--resolve` 分别指定 IP。应用自身若强制唯一域名，可能重定向回主站。看到一个控制器忽略另一个后缀的规则是预期现象，先看对应网关的日志。新增网关时保留原列表再 `helm upgrade`，移除一项会移除它管理的工作负载和 Certificate。单入口切换至多入口先看[迁移提示](UPGRADE.md)。
 
 ## 6. 日常维护
 

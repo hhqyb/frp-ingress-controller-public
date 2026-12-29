@@ -4,6 +4,8 @@ FRP Ingress Controller 把**没有公网入口的 Kubernetes 集群里的 Web �
 
 典型用法：发布家庭或内网集群里的站点和应用；让前端和 API 共用一个域名；提供 HTTPS 和 WebSocket 入口。不适用于直接暴露数据库、SSH 等非 HTTP 协议。
 
+**v0.5.0 多网关（Chart）**：一次安装可管理多个域名后缀，同一 VPS 或多台 VPS 均可。每个入口独立运行一个控制器和 frpc，分别配置 Token、证书和 HTTP 模式。已有单入口保留原写法。参见[多网关部署](docs/DEPLOYMENT.md#59-多网关一次安装发布两组域名)和[双入口 values](examples/gateways.yaml)。以下单入口示例仍使用已发布的 v0.4.0 控制器镜像。
+
 ## 1. 工作原理
 
 ```text
@@ -40,7 +42,7 @@ FRP Ingress Controller 把**没有公网入口的 Kubernetes 集群里的 Web �
 
 ## 2. 快速开始
 
-完整步骤（含 DNS、证书、应用与卸载）见 **[部署教程](docs/DEPLOYMENT.md)**。先按教程检出公开版本 `v0.4.0`：下方镜像必须搭配公开版 Chart，两者使用相同的 IngressClass 控制器标识。公开镜像可匿名拉取，无需 PAT 或 PVC。
+完整步骤（含 DNS、证书、应用与卸载）见 **[部署教程](docs/DEPLOYMENT.md)**。先按教程检出公开版 Chart `v0.5.0`：下方镜像必须搭配公开版 Chart，两者使用相同的 IngressClass 控制器标识。公开镜像可匿名拉取，无需 PAT 或 PVC。
 
 ```yaml
 image:

@@ -1,0 +1,38 @@
+# Helm values, not a kubectl manifest. Use the public Chart with the public image.
+image:
+  repository: ghcr.io/hhqyb/frp-ingress-controller-public
+  tag: v0.4.0
+  digest: sha256:a99386b9e12064175900b3d4ed3fc32c8d5c6e12230ceba99750c939e3771c3b
+watchNamespaces: [apps]
+ingressClass:
+  name: frp
+  controller: example.com/frp-ingress-controller # identity compiled into the public image
+
+gateways:
+  - name: east
+    domainSuffix: example.com
+    serverAddr: frps.example.com
+    serverPort: 7000
+    existingSecret: east-auth
+    tls:
+      verify: true
+      serverName: frps.example.com
+      caSecretName: east-control-ca
+    http:
+      mode: redirect
+    certificate:
+      secretName: east-web-tls
+      issuerRef: dns-east
+  - name: west
+    domainSuffix: example.net
+    serverAddr: frps.example.net
+    serverPort: 7000
+    existingSecret: west-auth
+    tls:
+      verify: true
+      serverName: frps.example.net
+    http:
+      mode: disabled
+    certificate:
+      secretName: west-web-tls
+      issuerRef: dns-west

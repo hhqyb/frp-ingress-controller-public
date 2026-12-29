@@ -18,6 +18,7 @@ test-integration:
 lint:
 	go vet ./...
 	helm lint ./deploy/chart $(LINT_VALUES)
+	helm lint ./deploy/chart -f examples/gateways.yaml
 	helm lint ./deploy/chart $(LINT_VALUES) --set certificate.certManager.enabled=true \
 		--set-string certificate.certManager.issuerRef.name=letsencrypt
 	helm lint ./deploy/chart --set-string image.repository=example.com/frp-ingress-controller --set-string domainSuffix=k8s.example.com --set-string frp.serverAddr=frps.example.com --set watchAllNamespaces=true
